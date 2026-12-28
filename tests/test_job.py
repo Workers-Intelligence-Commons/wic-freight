@@ -15,7 +15,7 @@ from programs import AHEAD, WALK
 from running import LONGEST, Refusal
 
 # WALK, but for the size of its pages, which it draws at random: a program that does not make the same calls again
-RANDOM = WALK.replace('settings.get("page", 5)', '1000 + int.from_bytes(os.urandom(2))').replace(
+RANDOM = WALK.replace('settings.get("page", 5)', '1000 + int.from_bytes(os.urandom(2)) // 2').replace(
     "import json, sys", "import json, os, sys")
 
 
