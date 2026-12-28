@@ -1,5 +1,5 @@
 """The freight: runs a program on a snapshot of a depot and keeps what it
-writes on the dock (docs/api/freight.md). It runs the code a request sends
+writes on the dock (docs/freight.md). It runs the code a request sends
 in a sandbox, answers what the code asks, and leaves on the dock the files
 the code wrote, a delivery note and a read log that says what the code read
 of the depot. It knows nothing of what the code does. It is a service: it

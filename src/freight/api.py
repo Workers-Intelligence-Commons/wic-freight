@@ -1,5 +1,5 @@
 """What works out a request and its delivery key with no freight at hand
-(docs/api/freight.md, "The delivery key"). Everything else is asked of the
+(docs/freight.md, "The delivery key"). Everything else is asked of the
 service, whose routes openapi.yaml describes.
 
     key(request)         the delivery key of a request

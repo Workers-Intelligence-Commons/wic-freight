@@ -1,4 +1,4 @@
-"""The code a request sends the freight to run (docs/api/freight.md, "A
+"""The code a request sends the freight to run (docs/freight.md, "A
 request").
 
 Code is {"files": {path: text}, "entry": "module:function", "packages":

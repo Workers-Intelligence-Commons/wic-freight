@@ -1,4 +1,4 @@
-"""The deliveries the freight leaves on the dock (docs/api/freight.md, "A
+"""The deliveries the freight leaves on the dock (docs/freight.md, "A
 delivery on the dock"): their notes, a delivery's read log, whether one may
 be an input, and what an erasure that reached one does to it.
 

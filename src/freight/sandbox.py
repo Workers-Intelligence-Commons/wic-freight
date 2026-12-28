@@ -1,4 +1,4 @@
-"""Where the freight runs the code a request sends (docs/api/freight.md,
+"""Where the freight runs the code a request sends (docs/freight.md,
 "The sandbox"): a child process that reaches no network, reads only what
 the freight hands it, writes only the folders it names, and runs under
 bounded resources.

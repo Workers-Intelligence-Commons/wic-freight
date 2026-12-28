@@ -1,4 +1,4 @@
-"""The answers to the code's reads of its snapshot (docs/api/freight.md,
+"""The answers to the code's reads of its snapshot (docs/freight.md,
 "Reading the snapshot"): each a read of the depot (freight.depot), its
 snapshot filled in by the freight, each text it names checked against the
 snapshot, and each text revision an answer gives marked in the read log

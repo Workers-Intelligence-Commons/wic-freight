@@ -18,16 +18,15 @@ and what to write are the code's choices.
 The freight is a service. `freight serve` answers its callers over HTTP and
 runs its queue. The routes, their arguments, their answers and their
 refusals are described in
-[openapi.yaml](../../packages/freight/openapi.yaml), and this document
+[openapi.yaml](../openapi.yaml), and this document
 holds what that description leaves out. The other subcommands of `freight`,
 but `sandbox`, call the service.
 
 The freight reads one depot and delivers on one dock, both over HTTP, as
 the description each gives of itself says. The package keeps a copy of the
 two descriptions beside the clients generated from them, in
-`packages/freight/src/freight/peers/`. To follow a new version of one,
-replace its copy, then run `uv run scripts/clients.py` in
-`packages/freight`.
+`src/freight/peers/`. To follow a new version of one,
+replace its copy, then run `uv run scripts/clients.py`.
 
 The Python module `freight.api` works out a request's delivery key with no
 service at hand.

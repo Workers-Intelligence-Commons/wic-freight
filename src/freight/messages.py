@@ -1,5 +1,5 @@
 """The messages between the freight and the program it runs
-(docs/api/freight.md, "The exchange with the code"), on byte streams: each
+(docs/freight.md, "The exchange with the code"), on byte streams: each
 one line of JSON in UTF-8 ended by a line feed. A message that carries
 bytes names their length in `bytes`, a whole number, and exactly that many
 bytes follow the line.

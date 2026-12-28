@@ -1,6 +1,6 @@
 """The program a request's code makes, started in the sandbox
 (freight.sandbox) and talked to on its standard input and output in the
-messages of freight.messages (docs/api/freight.md, "The exchange with the
+messages of freight.messages (docs/freight.md, "The exchange with the
 code").
 
 The answers go to the program from a thread of their own, and its

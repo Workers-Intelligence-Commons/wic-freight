@@ -1,4 +1,4 @@
-"""The freight's settings (docs/api/freight.md, "Settings"), each read from
+"""The freight's settings (docs/freight.md, "Settings"), each read from
 the environment, else from the `.env` file of the working folder.
 
     setting(name)        the value of a setting, None when it is named nowhere

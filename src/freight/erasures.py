@@ -1,5 +1,5 @@
 """Which deliveries on a dock the erasures a depot carried out reached
-(docs/api/freight.md, "Erasures"). The freight asks the depot which
+(docs/freight.md, "Erasures"). The freight asks the depot which
 erasures it carried out since the mark it saw last there, which the queue
 keeps. An erasure reaches a delivery when the
 delivery's read log holds the content read of a text the erasure removed

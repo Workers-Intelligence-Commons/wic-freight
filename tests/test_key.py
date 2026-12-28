@@ -13,7 +13,7 @@ WHEELS = [{"key": f"wheels/{name}.whl", "sha256": name * 64} for name in "ab"]
 
 
 def test_the_key_of_a_request_is_the_one_it_always_had():
-    # what freight.api.key gave for REQUEST at commit 376b857d69 of the repository WPT, the freight still a library
+    # what freight.api.key gave for REQUEST when the freight was still a library
     assert api.key(REQUEST) == "cec028edbf0fb7af90f958b68c360cc802f48e80842d279406987bcc14fbdc9d"
 
 

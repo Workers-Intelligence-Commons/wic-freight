@@ -1,5 +1,5 @@
 """The freight's queue: the jobs it was asked for, kept in the order they
-came (docs/api/freight.md, "The queue"). freight.runner runs them.
+came (docs/freight.md, "The queue"). freight.runner runs them.
 
 The queue is a small SQLite file in the freight's own folder, its home
 (FREIGHT_HOME): queue.sqlite, which nothing backs up. A job makes the

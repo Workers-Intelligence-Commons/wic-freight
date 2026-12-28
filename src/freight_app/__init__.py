@@ -1,4 +1,4 @@
-"""freight: the freight's command line (docs/api/freight.md). It has no web
+"""freight: the freight's command line (docs/freight.md). It has no web
 page.
 
     freight serve [--host H] [--port N]   run the service: answer its callers and run its queue, until stopped
@@ -23,7 +23,7 @@ Settings (environment or .env). To call: FREIGHT, the service's address, and
 FREIGHT_TOKEN. To serve: FREIGHT_HOME, the freight's own folder;
 FREIGHT_TOKENS, the file of its callers' tokens; DEPOT and DOCK, the
 addresses of the depot it reads and of the dock it delivers on; DOCK_TOKEN;
-and those docs/api/freight.md gives a default ("Settings"). Exit codes: 1
+and those docs/freight.md gives a default ("Settings"). Exit codes: 1
 refused or failed, 2 a wrong command line.
 """
 

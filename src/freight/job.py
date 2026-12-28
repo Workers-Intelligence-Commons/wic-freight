@@ -1,5 +1,5 @@
 """One job: a request's code run on its snapshot, to a delivery on the dock
-(docs/api/freight.md).
+(docs/freight.md).
 
 A job checks the request's snapshot against the depot and its inputs on
 the dock (a snapshot named by its name alone, or not at all for the

@@ -1,4 +1,4 @@
-"""The read log of a delivery (docs/api/freight.md, "The read log"): for
+"""The read log of a delivery (docs/freight.md, "The read log"): for
 each text revision the code read, bit flags that say which fields the
 answers gave.
 

@@ -1,5 +1,5 @@
 """The packages a request's code imports, installed for its program
-(docs/api/freight.md, "The packages"): the wheels the request names, fetched
+(docs/freight.md, "The packages"): the wheels the request names, fetched
 from the dock, checked against their sha256, and laid out as an installer
 lays out a wheel's modules, side by side in one folder, which the program
 reads. Nothing else is installed: a wheel's dependencies are other wheels

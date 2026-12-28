@@ -1,5 +1,5 @@
 """The code the tests' requests send: two programs that talk to the freight as
-docs/api/freight.md says ("The exchange with the code"), with Python's own
+docs/freight.md says ("The exchange with the code"), with Python's own
 library alone."""
 
 # The program walk, as its settings say: first sends each message of `raw` as it is and reads its answer; then

@@ -1,4 +1,4 @@
-"""What runs the queue's jobs (docs/api/freight.md, "The queue"): one at a
+"""What runs the queue's jobs (docs/freight.md, "The queue"): one at a
 time in the order they came, each in a process of its own that has the
 whole machine.
 

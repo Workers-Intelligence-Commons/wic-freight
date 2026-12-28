@@ -1,5 +1,5 @@
 """A request to the freight in the form its delivery key covers, and that
-key (docs/api/freight.md, "A request", "The delivery key").
+key (docs/freight.md, "A request", "The delivery key").
 
 A request names the depot, a snapshot of it, the code to run, its
 settings and earlier deliveries as inputs. The freight never reads the

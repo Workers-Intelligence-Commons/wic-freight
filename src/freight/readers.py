@@ -1,7 +1,7 @@
 """The freight's readers: the depot's reads of the content calls
 (freight.snapshot.fetch), made ahead of their answers side by side, so a
 program that sends several questions before it reads the answers waits for
-the depot once, not once for each (docs/api/freight.md, "Reading the
+the depot once, not once for each (docs/freight.md, "Reading the
 snapshot"). Each is a thread: a read is the depot's work and the network's.
 One reader reads on the calling thread, as a freight without readers does.
 
