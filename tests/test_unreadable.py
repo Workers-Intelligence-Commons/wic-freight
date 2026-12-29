@@ -4,11 +4,12 @@ of, and gets what it missed once it can be read again."""
 import json
 import signal
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
+import httpx2
 import pytest
 
-from running import LONGEST
+from running import LONGEST, TOKEN
 from stand_ins import Problem
 
 
@@ -143,6 +144,32 @@ def test_checks_and_jobs_at_once_write_each_erasure_once(freight, three):
     for one in three:
         assert [one["id"] for one in freight.dock.note(one["key"])["erasures"]] == ["fox-e1", "fox-e2", "fox-e3"]
     assert {one["mark"] for one in found} == {3}
+
+
+def test_a_second_process_waits_to_write_the_notes_and_loses_no_erasure(freight):
+    """The process of a job makes the same check as the service. Two services on one home stand for them."""
+    note = freight.deliver(freight.request(read=6))
+    first, freight.process = freight.process, None
+    one = freight.url
+    freight.start()
+    try:
+        freight.depot.erase(freight.texts[0])
+        held = freight.dock.hold("putRecord")
+        with ThreadPoolExecutor(2) as pool:
+            slow = pool.submit(lambda: httpx2.post(f"{one}/v1/erasure-checks", timeout=LONGEST,
+                                                   headers={"Authorization": f"Bearer {TOKEN}"}).json())
+            assert held.reached.wait(LONGEST)  # it read the note, and is about to write it
+            freight.depot.erase(freight.texts[1])
+            other = pool.submit(check, freight)
+            early = wait([other], timeout=2).done
+            held.release.set()
+            assert (slow.result(LONGEST)["mark"], other.result(LONGEST)["mark"]) == (1, 2)
+        assert not early
+        assert [one["id"] for one in freight.dock.note(note["key"])["erasures"]] == ["fox-e1", "fox-e2"]
+    finally:
+        first.kill()
+        first.wait(LONGEST)
+        first.stdout.close()
 
 
 def _quietly(act, *args):
