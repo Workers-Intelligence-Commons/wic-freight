@@ -205,25 +205,20 @@ def test_a_request_larger_than_the_freight_reads_is_refused_before_it_is_sent(fr
 
 
 def test_a_refusal_reaches_a_caller_that_still_sends_its_body(freight):
-    """Closed at once, the connection would be reset and the answer lost."""
+    """Closed at once, the connection would be reset while the caller sends, and many callers lose the answer then."""
     data = bytes(8 * MIB)
     for head in (HOST, HOST + BEARER):  # without a token; with one, on a route that takes no body
         path = b"/v1/jobs" if head == HOST else b"/v1/erasure-checks"
         with Line(freight) as line:
-            sending = threading.Thread(target=lambda: _quietly(line.send, data))
+            sent = []
+            sending = threading.Thread(target=lambda: sent.append(line.send(data)))
             line.send(b"POST " + path + b" HTTP/1.1\r\n" + head + b"Content-Length: %d\r\n\r\n" % len(data))
             sending.start()
             found = line.answer()
             assert found is not None and found[0] == (401 if head == HOST else 200)
             sending.join(LONGEST)
-            assert line.answer() is None
-
-
-def _quietly(act, *args):
-    try:
-        act(*args)
-    except OSError:
-        pass
+            line.socket.shutdown(socket.SHUT_WR)
+            assert sent and line.answer() is None
 
 
 def test_the_code_of_a_request_has_its_limit_and_one_just_under_runs(freight):
