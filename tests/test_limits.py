@@ -4,6 +4,7 @@ the program's processes does it, and leaves the service and the next job as they
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -13,6 +14,13 @@ from hostile import program
 from running import Refusal
 
 MIB = 1 << 20
+# systemd before 256 divides a scope of a user but does not mark it as given, as it marks a service's
+SCOPE = ["systemd-run", "--user", "--scope", "--quiet", "-p", "Delegate=yes", sys.executable, "-c", """
+import os, sys
+own = "/sys/fs/cgroup" + open("/proc/self/cgroup").read().split("::")[1].strip()
+os.setxattr(own, "user.delegate", b"1")
+os.execvp(sys.argv[1], sys.argv[1:])
+"""]
 
 
 @pytest.fixture(params=["watched", "in a control group"])
@@ -22,13 +30,12 @@ def bounded(request, stopped):
         pytest.skip("bwrap does not confine a program on this machine")
     if request.param == "in a control group":
         try:
-            given = subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "-p", "Delegate=yes", "true"],
-                                   capture_output=True, timeout=30).returncode == 0
+            given = subprocess.run([*SCOPE, "true"], capture_output=True, timeout=30).returncode == 0
         except OSError:
             given = False
         if not given:
             pytest.skip("this machine gives no control group: systemd-run --user does not work")
-        stopped.inside = ["systemd-run", "--user", "--scope", "--quiet", "-p", "Delegate=yes"]
+        stopped.inside = SCOPE
     stopped.group = request.param == "in a control group"
     return stopped
 
