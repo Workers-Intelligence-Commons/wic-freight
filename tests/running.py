@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -48,17 +49,19 @@ class Freight:
         self.tokens = folder / "tokens"
         self.tokens.write_text(f"# who may ask for work\n\nwpt {hashlib.sha256(TOKEN.encode()).hexdigest()}\n")
         self.tokens.chmod(0o600)
-        kept = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT", "HOME", "LANG") if name in os.environ}
+        kept = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT", "HOME", "LANG", "XDG_RUNTIME_DIR",
+                                                         "DBUS_SESSION_BUS_ADDRESS") if name in os.environ}
         self.environ = {**kept, "FREIGHT_HOME": str(self.home), "FREIGHT_TOKENS": str(self.tokens),
                         "DEPOT": self.depot.url, "DOCK": self.dock.url, "DOCK_TOKEN": self.dock.TOKEN,
                         "FREIGHT_SANDBOX": sandbox}
         self.snapshot = None
+        self.inside: list[str] = []  # the command that runs the service's
 
     # The service
 
     def command(self, *argv: str, **settings) -> subprocess.Popen:
         """The freight command started with those settings, in a folder without a settings file."""
-        return subprocess.Popen([sys.executable, "-m", "freight_app", *argv], cwd=self.folder, text=True,
+        return subprocess.Popen([*(self.inside if argv[0] == "serve" else ()), sys.executable, "-m", "freight_app", *argv], cwd=self.folder, text=True,
                                 env={**self.environ, **settings}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def start(self, **settings):
@@ -97,10 +100,11 @@ class Freight:
         """The next request of that operation, of the depot or of the dock, waits (stand_ins.StandIn.hold)."""
         return next(one for one in (self.depot, self.dock) if operation in one.description.operations).hold(operation)
 
-    def wait_said(self, text: str):
-        """Wait until the service printed text."""
+    def wait_said(self, text: str, times: int = 1):
+        """Wait until the service printed text, that many times."""
         with self._printed:
-            assert self._printed.wait_for(lambda: text in self.said, LONGEST), f"never said {text!r}: {self.said}"
+            assert self._printed.wait_for(lambda: self.said.count(text) >= times, LONGEST), \
+                f"never said {text!r}: {self.said}"
 
     @property
     def said(self) -> str:
@@ -123,16 +127,17 @@ class Freight:
         self.answered.add(operation.id)
         return answer.json()
 
-    def ended(self, job: str) -> dict:
-        found = {"state": "queued"}
+    def ended(self, job: str, within: float = LONGEST) -> dict:
+        found, until = {"state": "queued"}, time.monotonic() + within
         while found["state"] in OPEN:
             assert self.process.poll() is None, self.said
+            assert time.monotonic() < until, f"the job is still {found['state']} after {within:g} s: {self.said[-4000:]}"
             found = self.ask("GET", f"/v1/jobs/{job}", wait=5)
         return found
 
-    def run(self, request: dict) -> dict:
-        """The job of the request, once it ended."""
-        return self.ended(self.ask("POST", "/v1/jobs", request)["id"])
+    def run(self, request: dict, within: float = LONGEST) -> dict:
+        """The job of the request, once it ended, which takes at most within seconds."""
+        return self.ended(self.ask("POST", "/v1/jobs", request)["id"], within)
 
     def deliver(self, request: dict) -> dict:
         """The delivery note of the request."""

@@ -8,6 +8,7 @@ A stand-in also fails as a far service does:
 
     silent     what becomes of the requests that come: None (answered), "closed" (the connection closed without a
                word), "busy" (`unavailable`, 503) or "proxy" (a proxy's 502, which is no problem of the description)
+    version    the version it says with its health
     cut        how many of its next answers of that operation end halfway: {operationId: count}
     hold(id)   the next request of that operation waits: a Hold, whose `reached` is set once it came, until `release`
 
@@ -52,6 +53,7 @@ class StandIn:
         self.description = Description(description)
         self.faults, self.asked, self.silent = [], [], None  # asked: (operationId, the parameters), as they came
         self.cut, self._holds = Counter(), {}
+        self.version = self.description.document["info"]["version"]  # what it says of itself; None: nothing
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), type("Handler", (_Handler,), {"stand_in": self}))
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_port}"
@@ -73,6 +75,9 @@ class StandIn:
     def refused(self, headers) -> bool:
         """Whether a request to an operation that needs a token came without one the service knows."""
         return True
+
+    def getHealth(self, _):
+        return 204, None
 
     def answer(self, operation, given: dict, headers, body: bytes) -> tuple[int, str | None, bytes]:
         if operation.token and self.refused(headers):
@@ -147,6 +152,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send(self, status: int, kind: str | None, data: bytes, length: int | None = None, operation: str = ""):
         self.send_response(status)
+        if operation == "getHealth" and self.stand_in.version is not None:
+            self.send_header("Service-Version", self.stand_in.version)
         if len(data) > LONG and "zstd" in self.headers.get("Accept-Encoding", ""):
             data = zstd.compress(data)
             self.send_header("Content-Encoding", "zstd")
@@ -216,9 +223,6 @@ class StandInDepot(StandIn):
         if text not in self.texts or int(revision) != 1:
             raise Problem(404, "not_found", f"no revision {revision} of {text}")
         return self.texts[text].encode()
-
-    def getHealth(self, _):
-        return 204, None
 
     def getAbout(self, _):
         return 200, {"name": self.name, "maintainer": "Ada Writer", "takedown_contact": "ada@example.org",
@@ -305,9 +309,6 @@ class StandInDock(StandIn):
         if key not in self.files:
             raise Problem(404, "not_found", f"no file {key}")
         return self.files[key]
-
-    def getHealth(self, _):
-        return 204, None
 
     def listFiles(self, _, prefix, after="", limit="1000"):
         found = [one for one in sorted(self.files) if one.startswith(prefix) and one > after]

@@ -33,6 +33,25 @@ from .remote import PATIENT, PIECE, Cut, Remote, Spooled, whole
 NAMED = 65536  # the most texts, licenses or notices one request names
 
 
+ROW = ("id", "name", "owner", "at_change", "digest")  # what the freight needs of a snapshot
+
+
+def _is(kind: type, value):
+    if not isinstance(value, kind):
+        raise TypeError(f"{type(value).__name__} in place of {kind.__name__}")
+    return value
+
+
+def _page(found: dict) -> tuple[list[dict], list | None]:
+    """The entries of a page of a listing and the place to go on from. TypeError for a page that leads nowhere."""
+    entries, after = [_is(dict, one) for one in found["entries"]], found["after"]
+    for one in entries:
+        place(one), one["id"], one["revision"]
+    if after is not None and not entries:
+        raise TypeError("a page without an entry that is not the last")
+    return entries, after
+
+
 def place(entry: dict) -> list:
     """An entry's place in the listing, [key, owner, number, piece (-1 for a whole text)]."""
     return [entry["key"], entry["owner"], entry["number"], -1 if entry["piece"] is None else entry["piece"]]
@@ -43,19 +62,20 @@ class Depot:
 
     def __init__(self, address: str, patience: float = 0, timeout: httpx2.Timeout = PATIENT, folder=None):
         self.address, self.folder = address, folder
-        self.remote = Remote("depot", Client(base_url=address, timeout=timeout), patience)
+        self.remote = Remote("depot", Client(base_url=address, timeout=timeout), get_health._get_kwargs, patience)
 
     def close(self):
         self.remote.close()
 
     def health(self):
-        self.remote.call(get_health._get_kwargs, lambda _: None)
+        self.remote.health()
 
     def name(self) -> str:
-        return self.remote.json(get_about._get_kwargs)["name"]
+        return self.remote.json(get_about._get_kwargs, lambda found: _is(str, found["name"]))
 
     def snapshot(self, name: str | None = None, owner: str | None = None) -> dict | None:
-        found = self.remote.json(lambda: list_snapshots._get_kwargs(name=name or UNSET, owner=owner or UNSET, limit=1))
+        found = self.remote.json(lambda: list_snapshots._get_kwargs(name=name or UNSET, owner=owner or UNSET, limit=1),
+                                 lambda rows: [{**one, **{name: one[name] for name in ROW}} for one in _is(list, rows)])
         return found[0] if found else None
 
     def listing(self, snapshot: str, after: list | None, limit: int) -> tuple[list[dict], bool]:
@@ -64,9 +84,8 @@ class Depot:
         found = []
         while len(found) < limit:
             body = models.ReadListingBody.from_dict({"after": after, "limit": limit - len(found)})
-            page = self.remote.json(lambda: read_listing._get_kwargs(snapshot, body=body))
-            found += page["entries"]
-            after = page["after"]
+            entries, after = self.remote.json(lambda: read_listing._get_kwargs(snapshot, body=body), _page)
+            found += entries
             if after is None:
                 break
         return found, len(found) < limit
@@ -77,16 +96,16 @@ class Depot:
     def sampled(self, snapshot: str, points: int) -> list[dict]:
         return self.remote.json(lambda: read_sample._get_kwargs(snapshot, points=points))
 
-    def _by_ids(self, texts: Sequence[str], request: Callable, body):
-        """The answers to a request that names the texts, NAMED at a time."""
+    def _by_ids(self, texts: Sequence[str], request: Callable, body, kind: type = list):
+        """The answers, each of that kind, to a request that names the texts, NAMED at a time."""
         for some in batched(texts, NAMED):
             asked = body(ids=list(some))
-            yield self.remote.json(lambda: request(body=asked))
+            yield self.remote.json(lambda: request(body=asked), lambda one: _is(kind, one))
 
     def texts(self, snapshot: str, texts: Sequence[str]) -> dict[str, dict]:
         found = {}
         for one in self._by_ids(texts, lambda body: find_snapshot_texts._get_kwargs(snapshot, body=body),
-                                models.FindSnapshotTextsBody):
+                                models.FindSnapshotTextsBody, dict):
             found |= one
         return {text: found[text] for text in texts if text in found}
 
@@ -145,18 +164,18 @@ class Depot:
         chosen = [{name: value for name, value in one.items() if value is not None} for one in selectors]
         body = models.FindMatchesBody.from_dict(
             {"asked": [{"id": text, "revision": revision, "selectors": chosen, "pieced": pieced}]})
-        return self.remote.json(lambda: find_matches._get_kwargs(body=body))[0]
+        return self.remote.json(lambda: find_matches._get_kwargs(body=body), lambda found: _is(list, found)[0])
 
     def quoted(self, text: str, revision: int) -> list[str]:
         body = models.FindQuotedTextsBody.from_dict({"asked": [{"id": text, "revision": revision}]})
-        return self.remote.json(lambda: find_quoted_texts._get_kwargs(body=body))[0]
+        return self.remote.json(lambda: find_quoted_texts._get_kwargs(body=body), lambda found: _is(list, found)[0])
 
     def credits(self, texts: Sequence[tuple[str, int]]) -> list[dict]:
         found = []
         for some in batched(texts, NAMED):
             body = models.FindCreditsBody.from_dict(
                 {"asked": [{"id": text, "revision": revision} for text, revision in some]})
-            found += self.remote.json(lambda: find_credits._get_kwargs(body=body))
+            found += self.remote.json(lambda: find_credits._get_kwargs(body=body), lambda one: _is(list, one))
         return found
 
     def licenses(self, named: Sequence[str]) -> list[dict]:
@@ -166,4 +185,7 @@ class Depot:
         return [one for page in self._by_ids(named, find_notices._get_kwargs, models.FindNoticesBody) for one in page]
 
     def erasures(self, since: int) -> dict:
-        return self.remote.json(lambda: list_erasures._get_kwargs(since=since))
+        return self.remote.json(lambda: list_erasures._get_kwargs(since=since), lambda found: {
+            "mark": _is(int, found["mark"]),
+            "erasures": [{"id": _is(str, one["id"]), "change": one.get("change"), "texts": _is(list, one["texts"])}
+                         for one in found["erasures"]]})

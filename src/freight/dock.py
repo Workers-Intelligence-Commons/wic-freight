@@ -25,7 +25,7 @@ from .peers.dock_client.api.dock import get_health
 from .peers.dock_client.api.files import delete_file, get_file, head_file, list_files, list_folders, put_file
 from .peers.dock_client.api.records import get_record, put_record
 from .peers.dock_client.types import UNSET, File
-from .remote import PATIENT, PIECE, Problem, Remote, read_json, whole
+from .remote import PATIENT, PIECE, Problem, Remote, Spooled, read_json, whole
 
 PAGE = 10000  # the files one page of a listing names
 
@@ -39,13 +39,14 @@ class Dock:
 
     def __init__(self, address: str, token: str, patience: float = 0, timeout: httpx2.Timeout = PATIENT):
         self.address = address
-        self.remote = Remote("dock", AuthenticatedClient(base_url=address, token=token, timeout=timeout), patience)
+        self.remote = Remote("dock", AuthenticatedClient(base_url=address, token=token, timeout=timeout),
+                             get_health._get_kwargs, patience)
 
     def close(self):
         self.remote.close()
 
     def health(self):
-        self.remote.call(get_health._get_kwargs, lambda _: None)
+        self.remote.health()
 
     def record(self, key: str) -> dict | None:
         try:
@@ -62,9 +63,9 @@ class Dock:
     def keys(self, prefix: str) -> list[str]:
         found, after = [], UNSET
         while after is not None:
-            page = self.remote.json(lambda: list_files._get_kwargs(prefix=prefix, after=after, limit=PAGE))
-            found += [one["key"] for one in page["files"]]
-            after = page["after"]
+            keys, after = self.remote.json(lambda: list_files._get_kwargs(prefix=prefix, after=after, limit=PAGE),
+                                           lambda page: ([str(one["key"]) for one in page["files"]], page["after"]))
+            found += keys
         return found
 
     def folders(self, prefix: str) -> list[str]:
@@ -107,12 +108,14 @@ class Dock:
             return data
         return self.remote.call(lambda: get_file._get_kwargs(key=key), read)
 
-    def put(self, key: str, content: bytes | Path, sha256: str) -> dict:
+    def put(self, key: str, content: bytes | Path | Spooled, sha256: str) -> dict:
         """The dock checks what it received against sha256: a file damaged on the way is sent again."""
-        length = content.stat().st_size if isinstance(content, Path) else len(content)
+        length = content.stat().st_size if isinstance(content, Path) else \
+            content.size if isinstance(content, Spooled) else len(content)
 
         def request() -> dict:
-            sent = _pieces(content) if isinstance(content, Path) else content
+            sent = _pieces(content) if isinstance(content, Path) else \
+                content.pieces() if isinstance(content, Spooled) else content
             made = put_file._get_kwargs(key=key, sha256=sha256, body=File(payload=sent))
             made["headers"]["Content-Length"] = str(length)
             return made

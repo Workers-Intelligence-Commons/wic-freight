@@ -104,6 +104,8 @@ class Snapshot:
         return self.depot.listing_size(self.id), None
 
     def _sampled(self, points):
+        if not _number(points):
+            raise Refusal(f"points is how many texts to give, a whole number: {points!r}")
         return self._marked(self.depot.sampled(self.id, points), "listed"), None
 
     def _texts(self, texts):
@@ -121,6 +123,11 @@ class Snapshot:
 
     def _content(self, text, revision, piece=None, span=None):
         [(text, revision)] = self._checked([(text, revision)])
+        if piece is not None and not _number(piece):
+            raise Refusal(f"a piece of a text is a whole number: {piece!r}")
+        if span is not None and not (isinstance(span, list) and len(span) == 2 and all(map(_number, span))
+                                     and span[0] <= span[1]):
+            raise Refusal(f"a span is [start, end], two whole numbers in order: {span!r}")
 
         def finish(content):
             self.section.mark(text, revision, "content")
@@ -131,6 +138,8 @@ class Snapshot:
         if not isinstance(asked, list) or len(asked) > MOST_ASKED:
             raise Refusal(f"contents names at most {MOST_ASKED} entries, [id, revision, piece] each")
         asked = [(text, revision, piece) for text, revision, piece in asked]
+        if not all(piece is None or _number(piece) for _, _, piece in asked):
+            raise Refusal("a piece of a text is a whole number, or null for the whole text")
         self._checked([(text, revision) for text, revision, _ in asked])
 
         def finish(found):
@@ -167,6 +176,10 @@ class Snapshot:
 
     def _notices(self, named):
         return self.depot.notices(list(named)), None
+
+
+def _number(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def fetch(depot: Depot, call: str, asked: list):

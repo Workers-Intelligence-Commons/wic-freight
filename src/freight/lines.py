@@ -15,5 +15,9 @@ def say(text, level: str = INFO):
     gets its time and level."""
     start = f"{datetime.now(UTC):%Y-%m-%d %H:%M:%S} {level}"
     stream = sys.stderr if level in (WARNING, ERROR) else sys.stdout
-    stream.write("".join(f"{start} {part}".rstrip() + "\n" for part in str(text).split("\n")))
-    stream.flush()
+    said = "".join(f"{start} {part}".rstrip() + "\n" for part in str(text).split("\n"))
+    try:
+        stream.write(said.encode(stream.encoding or "utf-8", "backslashreplace").decode(stream.encoding or "utf-8"))
+        stream.flush()
+    except (OSError, ValueError):  # nobody reads the lines any more, or they have no room: the work goes on
+        pass

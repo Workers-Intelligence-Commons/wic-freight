@@ -201,11 +201,17 @@ class Log:
     def from_bytes(cls, data: bytes) -> "Log":
         """The log those bytes hold. BadLog for bytes that are no log of this FORMAT."""
         try:
-            raw = zstd.decompress(data)
-            line, _, rest = raw.partition(b"\n")
-            head = json.loads(line)
-        except (zstd.ZstdError, ValueError):
-            raise BadLog("bytes that are no read log") from None
+            return cls._read(data)
+        except BadLog:
+            raise
+        except (zstd.ZstdError, ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError,
+                MemoryError, RecursionError) as error:
+            raise BadLog(f"bytes that are no read log: {type(error).__name__}") from None
+
+    @classmethod
+    def _read(cls, data: bytes) -> "Log":
+        line, _, rest = zstd.decompress(data).partition(b"\n")
+        head = json.loads(line)
         if not isinstance(head, dict) or head.get("format") != FORMAT or head.get("flags") != list(FLAGS):
             raise BadLog(f"a read log of another format: {line[:200]!r}")
         log, at = cls(), 0
@@ -217,8 +223,12 @@ class Log:
                 revisions = np.frombuffer(rest, "<i8", count, at + 8 * count)
                 flags = np.frombuffer(rest, np.uint8, count, at + 16 * count)
                 at += 17 * count
+                if not count:
+                    continue
                 numbers = np.cumsum(steps)
-                mine, held = section._arrays(one["owner"], int(numbers[-1]) if count else 0)
+                if numbers[0] < 0 or (steps[1:] <= 0).any() or not flags.all():
+                    raise BadLog("a read log whose texts are not in order")
+                mine, held = section._arrays(one["owner"], int(numbers[-1]))
                 mine[numbers], held[numbers] = revisions, flags
         if at != len(rest):
             raise BadLog("a read log whose arrays do not match its head")

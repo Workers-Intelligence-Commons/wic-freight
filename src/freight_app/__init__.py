@@ -36,7 +36,7 @@ import time
 import traceback
 from urllib.parse import quote
 
-from freight.lines import ERROR, say
+from freight.lines import ERROR, INFO, WARNING, say
 from freight.settings import PORTS
 
 FOLLOW = 1.0  # seconds between two looks at a job followed
@@ -69,8 +69,17 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _held(sandbox) -> list[tuple[bool, str]]:
+    """What holds the code of a request on this machine (freight.sandbox.held); why nothing runs, without a sandbox."""
+    try:
+        return sandbox.held(sandbox.configured())
+    except sandbox.SandboxUnavailable as error:
+        return [(False, f"no job runs: {error}")]
+
+
 def serve(host: str, port: int) -> int:
     """Run the service until it is stopped: 0; 1 when its queue could no longer run."""
+    from freight import bounds, sandbox
     from freight.runner import Runner
     from freight.service import Service
     from freight.settings import Settings, needed
@@ -79,6 +88,9 @@ def serve(host: str, port: int) -> int:
     from .tokens import Tokens
 
     settings = Settings.read()
+    bounds.settle()  # before a thread or a process starts, so that all of them are in the group it takes
+    for sure, said in _held(sandbox):
+        say(said, INFO if sure else WARNING)
     server = listening(Service(settings), Tokens(needed("FREIGHT_TOKENS")), host, port)
     runner, stop, broken = Runner(settings), threading.Event(), []
 
@@ -159,6 +171,8 @@ def main(argv=None) -> int:
         if args.command == "sandbox":
             from freight import sandbox
 
+            for sure, said in _held(sandbox):
+                say(said, INFO if sure else WARNING)
             say(f"the sandbox runs code: {sandbox.check(sandbox.configured())}")
             return 0
         return _ask(args)

@@ -10,8 +10,13 @@ is stopped too, and resumes when a runner starts. Before a job runs, its
 process applies the erasures carried out since the last check to the
 deliveries (freight.erasures).
 
-A job the depot or the dock did not answer goes back to the queue, and no
-job runs until both answer again (Queue.give_up). A job that ended without
+A job the depot or the dock did not answer goes back to the queue. When one
+of them answers nobody, no job runs until both answer again. When both do,
+and only what the job asks is refused, the job is set aside and the others
+run (Queue.give_up); it is then tried for BRIEF seconds alone, until it comes
+further. A disk without room is waited for in the same way.
+
+A job that ended without
 a delivery leaves nothing: its work folder is removed, and so are the files
 it put under its delivery's files/ on the dock when the dock holds no note
 of that key, so no file of a delivery stays that no note names and no
@@ -25,11 +30,12 @@ import multiprocessing
 import os
 import shutil
 import signal
+import sqlite3
 import threading
 import traceback
 from multiprocessing.connection import wait
 
-from . import deliveries, erasures, lock
+from . import bounds, deliveries, disk, erasures, lock
 from .depot import Depot
 from .dock import Dock
 from .job import Cancelled, Job
@@ -40,8 +46,11 @@ from .remote import BRISK, Problem, Unavailable
 from .requests import Refused
 from .sandbox import SandboxUnavailable
 from .settings import Settings
+from .versions import WrongVersion
 
 POLL = 0.2  # seconds between two looks at the queue and at a running job
+BRIEF = 10.0  # seconds a job that came no further than the last time waits for a service, when it waits longer else
+FULL = 75  # the exit code of a job's process that could not write to the queue what became of it, for lack of room
 AGAIN = 2.0  # seconds between two looks at a depot or a dock that does not answer, or at a queue another runs
 
 
@@ -52,6 +61,7 @@ class Runner:
         self.settings, self.queue = settings, Queue(settings.home)
         self.depot = Depot(settings.depot, timeout=BRISK)
         self.dock = Dock(settings.dock, settings.dock_token, timeout=BRISK)
+        self._silence = None  # what was said last of a service that answers nobody
 
     def run(self, stop: threading.Event):
         told = False
@@ -66,14 +76,20 @@ class Runner:
             stop.wait(AGAIN)
 
     def _run(self, stop: threading.Event):
-        self.queue.take_up()
-        silent = False  # whether the last job gave up on the depot or the dock
+        bounds.sweep()
+        self._written(stop, lambda: self.queue.take_up(self._progress))
+        given_up = None  # the job that ended last, when it gave up
+        silent = False  # whether a service answered nobody since
         while not stop.is_set():
-            if not self._clean() or (silent and not self._answered()):
+            ready = self._written(stop, self._clean) and (given_up is None or self._answered())
+            if not ready:
+                silent = silent or given_up is not None
                 stop.wait(AGAIN)
                 continue
-            silent = False
-            row = self.queue.next()
+            if silent:
+                self._written(stop, lambda: self.queue.excuse(given_up))
+            given_up, silent = None, False
+            row = self._written(stop, self.queue.next)
             if row is None:
                 stop.wait(POLL)
                 continue
@@ -85,20 +101,50 @@ class Runner:
                 if stop.is_set() or self.queue.phase(row["id"]) == "cancelled":
                     process.kill()  # a job's process heeds no gentler signal
                     process.join()
+            bounds.sweep()
             if stop.is_set():
-                return  # the job stays running: the next runner takes it up
-            self.queue.end(row["id"], "failed",
-                           problem=f"the job's process ended before it answered (exit code {process.exitcode})")
+                self.queue.put_back(row["id"], self._progress(row["key"]))
+                return
+            if process.exitcode == FULL:
+                self._written(stop, lambda: self.queue.give_up(row["id"], "the freight's disk is full",
+                                                               self._progress(row["key"])))
+            problem = f"the job's process ended before it answered (exit code {process.exitcode})"
+            self._written(stop, lambda: self.queue.end(row["id"], "failed", problem=problem))
             state = self.queue.state(row["id"])
-            silent = state["state"] == "queued"
+            given_up = row["id"] if state["state"] == "queued" else None
             say(f"job {row['id']}: {state['state']}" + (f", {state['problem']}" if state["problem"] else ""))
+
+    def _progress(self, key: str) -> int:
+        """How far the job of that key came: the bytes of its journal."""
+        try:
+            return (self.queue.work_folder(key) / "journal").stat().st_size
+        except OSError:
+            return 0
+
+    def _written(self, stop: threading.Event, act):
+        """What act gives; it is tried again for as long as the disk has no room for the queue."""
+        told = False
+        while True:
+            try:
+                return act()
+            except (sqlite3.OperationalError, OSError) as error:
+                if not disk.is_full(error) or stop.is_set():
+                    raise
+                if not told:
+                    say(f"the freight's disk is full, and its queue waits for some room: {error}", ERROR)
+                    told = True
+            stop.wait(AGAIN)
 
     def _answered(self) -> bool:
         try:
             self.depot.health()
             self.dock.health()
-        except (Unavailable, Problem):
+        except (Unavailable, Problem, WrongVersion) as error:
+            if str(error) != self._silence:
+                self._silence = str(error)
+                say(f"no job runs: {error}", ERROR)
             return False
+        self._silence = None
         return True
 
     def _clean(self) -> bool:
@@ -109,7 +155,7 @@ class Runner:
             try:
                 if deliveries.of_key(self.dock, key) is None:
                     deliveries.discard(self.dock, key)
-            except Unavailable:
+            except (Unavailable, WrongVersion):
                 return False
             except Problem as error:
                 say(f"the files of the job {job} stay on the dock under {deliveries.folder_of(key)}/files/: {error}",
@@ -125,6 +171,16 @@ def _end_with_parent():
 
 
 def _work(settings: Settings, job: str):
+    """A job's process, which ends with FULL when its last word had no room in the queue."""
+    try:
+        _run_job(settings, job)
+    except (sqlite3.OperationalError, OSError) as error:
+        if not disk.is_full(error):
+            raise
+        os._exit(FULL)
+
+
+def _run_job(settings: Settings, job: str):
     """A job's process: the erasures the depot carried out since the last check applied to the dock's deliveries,
     the request run (freight.job.Job), resumed when the job ran before, then its answer or its failure written to
     the queue."""
@@ -136,12 +192,20 @@ def _work(settings: Settings, job: str):
     queue = Queue(settings.home)
     state = queue.state(job)
     key, work = state["key"], queue.work_folder(state["key"])
-    depot = Depot(settings.depot, settings.retry, folder=queue.home)
-    dock = Dock(settings.dock, settings.dock_token, settings.retry)
+    retry = min(settings.retry, BRIEF) if queue.fruitless(job) else settings.retry
+    depot = Depot(settings.depot, retry, folder=queue.home)
+    dock = Dock(settings.dock, settings.dock_token, retry)
+
+    def give_up(why: Exception):
+        say(f"job {job} waits, and will resume where it is: {why}", ERROR)
+        shutil.rmtree(work / "files", ignore_errors=True)  # a run makes them again, and the disk may need the room
+        journal = work / "journal"
+        queue.give_up(job, str(why), journal.stat().st_size if journal.exists() else 0)
     try:
-        mark = erasures.check(queue, depot, dock)["mark"]
+        mark = erasures.check(queue, depot, dock, settings.retry + 60)["mark"]
         found = Job(queue.request(job), depot, dock, work, resume=state["restarts"] > 0, since=mark,
-                    may_deliver=lambda: queue.delivering(job)).run()
+                    may_deliver=lambda: queue.delivering(job), most=settings.most,
+                    noting=lambda: erasures.noting(queue.home, settings.retry + 60)).run()
         if found["key"] != key:
             queue.end(job, "failed", problem=f"the request was queued for the delivery {key} and made "
                                              f"{found['key']}: the freight's FORMAT changed meanwhile")
@@ -149,16 +213,18 @@ def _work(settings: Settings, job: str):
             shutil.rmtree(work, ignore_errors=True)
     except Cancelled:
         pass  # the queue says so already, and the runner removes what the job left
-    except Unavailable as error:
-        say(f"job {job} waits, and will resume where it is: {error}", ERROR)
-        queue.give_up(job)
+    except (Unavailable, WrongVersion) as error:
+        give_up(error)
     except Refused as error:
         queue.end(job, "refused", problem=f"{type(error).__name__}: {error}")
     except (ProgramFailed, SandboxUnavailable) as error:
         queue.end(job, "failed", problem=f"{type(error).__name__}: {error}")
     except Exception as error:  # noqa: BLE001 every other failure fails the job, with its trace in the log
-        say(traceback.format_exc(), ERROR)
-        queue.end(job, "failed", problem=f"{type(error).__name__}: {error}")
+        if disk.is_full(error):
+            give_up(error)
+        else:
+            say(traceback.format_exc(), ERROR)
+            queue.end(job, "failed", problem=f"{type(error).__name__}: {error}")
     finally:
         depot.close()  # the reads asked ahead stop trying, so the process ends
         dock.close()

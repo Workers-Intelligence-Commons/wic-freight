@@ -53,10 +53,12 @@ def test_a_log_of_every_text_of_a_large_snapshot_takes_about_a_bit_a_text_and_fl
 
 def test_a_message_and_its_bytes_read_back_as_written():
     stream = io.BytesIO()
-    messages.write(stream, {"type": "append", "path": "x"}, "café\n".encode())
-    messages.write(stream, {"type": "close", "path": "x"})
+    for one in (messages.written({"type": "append", "path": "x"}, "café\n".encode()),
+                messages.written({"type": "close", "path": "x"})):
+        stream.write(b"".join(one))
     stream.seek(0)
-    assert messages.read(stream) == ({"type": "append", "path": "x", "bytes": 6}, "café\n".encode())
+    message, content = messages.read(stream)
+    assert (message, b"".join(content.pieces())) == ({"type": "append", "path": "x", "bytes": 6}, "café\n".encode())
     assert messages.read(stream) == ({"type": "close", "path": "x"}, None)
     assert messages.read(stream) is None
 

@@ -21,7 +21,7 @@ note names (discard): no erasure could reach a file no note names.
 Every function takes the dock as a freight.dock.Dock.
 
     folder_of(key)                  the dock's folder of a delivery
-    notes(dock)                     every delivery note on the dock, the last made first
+    each(dock, keys)                (key, its note) of deliveries, or the Problem of one the dock cannot read
     Pages(dock).page(after, limit)  the same, a page at a time
     of_key(dock, key)               the note of a delivery key, None without one
     log(dock, note)                 a delivery's read log
@@ -30,16 +30,20 @@ Every function takes the dock as a freight.dock.Dock.
     discard(dock, key, kept)        the files under a delivery's files/ deleted, but those named kept
 """
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from .code import Refused
 from .dock import Dock
+from .lines import ERROR, say
 from .reads import Log
+from .remote import Problem
 
 FOLDER = "deliveries"
 NOTE = "delivery.json"
 READERS = 16
+PAGE = 32 << 20  # bytes of notes past which a page ends
 
 
 def folder_of(key: str) -> str:
@@ -47,17 +51,29 @@ def folder_of(key: str) -> str:
     return f"{FOLDER}/{key}"
 
 
-def _read(dock: Dock, keys: list[str]) -> list[dict]:
-    """The notes of those deliveries, without those that have none (a job still makes them). They are read READERS at
-    a time: each is a small read whose time is the dock's latency, so one after the other a dock of a few hundred
-    deliveries took minutes."""
+def each(dock: Dock, keys: list[str]) -> list[tuple[str, dict | Problem]]:
+    """The deliveries that have a note (a job still makes the others), READERS of them read at
+    a time: each is a small read whose time is the dock's latency."""
+    def read(key: str) -> tuple[str, dict | Problem | None]:
+        try:
+            return key, of_key(dock, key)
+        except Problem as error:
+            return key, error
     with ThreadPoolExecutor(READERS) as pool:
-        return [note for note in pool.map(lambda key: of_key(dock, key), keys) if note is not None]
+        return [(key, found) for key, found in pool.map(read, keys) if found is not None]
 
 
-def notes(dock: Dock) -> list[dict]:
-    """The note of every delivery on the dock, each checked by the dock, the last made first."""
-    return sorted(_read(dock, dock.folders(f"{FOLDER}/")), key=_when, reverse=True)
+def _read(dock: Dock, keys: list[str]) -> list[dict]:
+    """Their notes, without those the dock says it cannot read, so one of them hides no other."""
+    found = []
+    for key, note in each(dock, keys):
+        if isinstance(note, Problem):
+            if note.code != "corrupt":
+                raise note
+            say(f"the note of the delivery {key} cannot be read on the dock: {note}", ERROR)
+        else:
+            found.append(note)
+    return found
 
 
 def _when(note: dict) -> tuple[str, str]:
@@ -73,20 +89,25 @@ class Pages:
 
     def page(self, after: str | None, limit: int) -> tuple[list[dict], str | None]:
         """At most limit notes, the last made first, from the one after the place after (None: the first), and the
-        place the next page goes on from, None on the last one. ValueError for a text that is no place."""
+        place the next page goes on from, None on the last one. A page ends early once its notes hold PAGE bytes.
+        ValueError for a text that is no place."""
         if after is not None:
             made_at, space, key = after.rpartition(" ")
             if not space:
-                raise ValueError(f"not a place a page gave: {after!r}")
+                raise ValueError(f"not a place a page gave: {after[:80]!r}")
         held = self.dock.folders(f"{FOLDER}/")
         new = {note["key"]: _when(note) for note in _read(self.dock, [one for one in held if one not in self._made])}
         self._made = {key: when for key, when in {**self._made, **new}.items() if key in set(held)}
         places = sorted(self._made.values(), reverse=True)
         if after is not None:
             places = [one for one in places if one < (made_at, key)]
-        page = places[:limit]
-        found = _read(self.dock, [key for _, key in page])
-        return found, " ".join(page[-1]) if len(places) > limit else None
+        found, given, size = [], 0, 0
+        while given < min(limit, len(places)) and size < PAGE:
+            some = places[given:min(given + READERS, limit)]
+            notes = _read(self.dock, [key for _, key in some])
+            found, given = found + notes, given + len(some)
+            size += sum(len(json.dumps(one)) for one in notes)
+        return found, " ".join(places[given - 1]) if given < len(places) else None
 
 
 def of_key(dock: Dock, key: str) -> dict | None:
@@ -119,8 +140,9 @@ def usable(dock: Dock, key: str, name: str) -> dict:
 def reached(dock: Dock, note: dict, erasures: list[str]) -> dict:
     """The delivery once the erasures (ids) reached it: each written into its note's `erasures` with when the
     freight found it, in UTC, those already there kept, and the files under files/ deleted. The note as stored.
-    The files go first: a stop in between leaves a note that says nothing yet, and the erasures are asked for again
+    The note is read again first: another process may have written an erasure there since. The files go first: a stop in between leaves a note that says nothing yet, and the erasures are asked for again
     (freight.erasures keeps its mark last)."""
+    note = of_key(dock, note["key"]) or note
     discard(dock, note["key"])
     known = {one["id"] for one in note.get("erasures") or []}
     new = [one for one in erasures if one not in known]

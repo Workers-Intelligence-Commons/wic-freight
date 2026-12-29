@@ -36,6 +36,12 @@ on the dock before is not put again. The store and the read log are made
 again by the same messages. Once past the journal, the job goes on as if it
 had never stopped.
 
+What a job may take is bounded (freight.settings.Most, FILES): the bytes the
+program writes in all, the time it runs, the room its packages take, and the
+disk of the freight, of which a part stays free. A disk without room ends the
+run as a service that does not answer does (freight.disk.Full): it is no
+fault of the code, and the job resumes once there is some.
+
 A depot or a dock that does not answer is asked again for as long as its
 patience (freight.remote); past it, Unavailable ends the run, its journal
 written, and the job resumes later as after any other stop.
@@ -54,6 +60,7 @@ erasure meanwhile.
     Journal(path)                                  the messages of a job, counted as it goes
 """
 
+import errno
 import hashlib
 import json
 import os
@@ -61,8 +68,9 @@ import shutil
 import sqlite3
 from collections import deque
 from concurrent.futures import Future, wait
+from contextlib import nullcontext
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from . import code as codes
@@ -71,12 +79,14 @@ from . import packages as installed
 from . import readers as readers_of
 from . import sandbox as sandboxes
 from .depot import Depot
-from .dock import Dock
+from .disk import Disk
+from .dock import Dock, WrongFile
 from .lines import say
 from .program import Program, ProgramFailed
-from .reads import Log
-from .remote import Problem, Spooled, Unavailable, pieces
+from .reads import BadLog, Log
+from .remote import PIECE, Problem, Spooled, Unavailable, pieces
 from .requests import FORMAT, Refused, canonical, delivery_key, fingerprint, origin, resolved_snapshot, shown
+from .settings import Most
 from .snapshot import AHEAD, Refusal, Snapshot
 
 SHARE = 0.75  # the share of the cores the program may use
@@ -84,6 +94,10 @@ NONE = bytes(32)  # the answer's hash of a message that gets none
 MARK = "since"  # the file of the work folder that keeps the erasure mark the job's first run started from
 POLL = 0.002  # seconds the exchange waits for the program's next message while a read asked ahead goes on
 TAKEN = 4  # the messages taken up and not yet answered, for each reader, when there are several
+HELD = 64 << 20  # bytes those messages carry at most, past the first
+FILES = 1_000_000  # files a delivery holds at most: its note names each
+PATH = 900  # bytes of a file's path at most, which a dock can keep under the delivery's folder
+NAME = 255  # bytes of one name of a path at most, which a disk can keep
 
 
 def threads(readers: int = 1) -> int:
@@ -101,7 +115,7 @@ class Taken(NamedTuple):
     the readers, the read (a Future of freight.snapshot.fetch) and finish, which makes the answer of what it read
     (freight.snapshot), else None and None."""
     message: dict
-    content: bytes | None
+    content: Spooled | None
     read: Future | None
     finish: object | None
 
@@ -118,36 +132,43 @@ def _hash(message: dict, content: bytes | Spooled | None) -> bytes:
 
 class Journal:
     """The messages of a job and their answers, as (SHA-256 of the message, SHA-256 of the answer), in the file
-    path: those a former run of the same job wrote are read first, and a run must make them again in order. Each is
-    written at once, so a job whose process is killed loses none."""
+    path: those a former run of the same job wrote are read again one at a time, and a run must make them again in
+    order. Each is written at once, so a job whose process is killed loses none."""
+
+    RECORD = 64
 
     def __init__(self, path: Path):
-        self.path = path
-        data = path.read_bytes() if path.exists() else b""
-        data = data[:len(data) - len(data) % 64]  # a record cut short by a stop was not made
-        self.recorded = [(data[at:at + 32], data[at + 32:at + 64]) for at in range(0, len(data), 64)]
-        self.at = 0
-        self._file = open(path, "r+b" if path.exists() else "wb", buffering=0)
-        self._file.truncate(len(data))
-        self._file.seek(len(data))
+        self.path, self.at = path, 0
+        self._file = open(path, "r+b" if path.exists() else "w+b", buffering=0)
+        self.made = os.fstat(self._file.fileno()).st_size // self.RECORD  # one cut short by a stop was not made
+        while self.made and not any(self._record(self.made - 1)):  # nor one a machine that stopped left as zeros
+            self.made -= 1
+        self._file.truncate(self.made * self.RECORD)
+
+    def _record(self, at: int) -> bytes:
+        self._file.seek(at * self.RECORD)
+        return self._file.read(self.RECORD)
 
     @property
     def replaying(self) -> bool:
         """Whether the next message is one the former run made."""
-        return self.at < len(self.recorded)
+        return self.at < self.made
 
     def step(self, message: bytes, answer: bytes):
         """Count one message and its answer. ProgramFailed when they differ from the former run's at this place."""
         if self.replaying:
-            before = self.recorded[self.at]
-            if before[0] != message:
+            before = self._record(self.at)
+            if before[:32] != message:
                 raise ProgramFailed(f"message {self.at + 1} differs from the one the job's former run sent there: "
                                     "the code does not make the same calls when it gets the same answers")
-            if before[1] != answer:
+            if before[32:] != answer:
                 raise ProgramFailed(f"the answer to message {self.at + 1} differs from the one the job's former run "
                                     "got: the depot or an input changed since the job stopped")
         else:
-            self._file.write(message + answer)
+            self._file.seek(self.at * self.RECORD)
+            wrote = self._file.write(message + answer)
+            if wrote != self.RECORD:  # a disk that filled in the middle of it
+                raise OSError(errno.ENOSPC, "no room for the job's journal")
         self.at += 1
 
     def close(self):
@@ -155,24 +176,42 @@ class Journal:
 
 
 class Store:
-    """The job's store: values kept under names, in a file of the work folder, made empty when a run starts."""
+    """The job's store: values kept under names, in a file of the work folder, made empty when a run starts. Bytes
+    are written and read in pieces, never whole in memory."""
 
     def __init__(self, path: Path):
         path.unlink(missing_ok=True)
+        self.folder = path.parent
         self.con = sqlite3.connect(path, isolation_level=None)
         self.con.execute("PRAGMA journal_mode = OFF")
         self.con.execute("PRAGMA synchronous = OFF")
-        self.con.execute("CREATE TABLE store (name TEXT PRIMARY KEY, value TEXT, data BLOB) WITHOUT ROWID")
+        self.con.execute("CREATE TABLE store (number INTEGER PRIMARY KEY, name TEXT UNIQUE, value TEXT, data BLOB)")
 
-    def put(self, name: str, value, data: bytes | None):
-        self.con.execute("INSERT OR REPLACE INTO store (name, value, data) VALUES (?, ?, ?)",
-                         (name, None if data is not None else json.dumps(value), data))
+    def put(self, name: str, value, data: Spooled | None):
+        self.con.execute("DELETE FROM store WHERE name = ?", (name,))
+        if data is None:
+            self.con.execute("INSERT INTO store (name, value) VALUES (?, ?)", (name, json.dumps(value)))
+            return
+        number = self.con.execute("INSERT INTO store (name, data) VALUES (?, zeroblob(?))",
+                                  (name, data.size)).lastrowid
+        if data.size:
+            with self.con.blobopen("store", "data", number) as held:
+                for piece in data.pieces():
+                    held.write(piece)
 
-    def get(self, name: str) -> tuple[object, bytes | None]:
-        row = self.con.execute("SELECT value, data FROM store WHERE name = ?", (name,)).fetchone()
+    def get(self, name: str) -> tuple[object, Spooled | None]:
+        row = self.con.execute("SELECT number, value, length(data) FROM store WHERE name = ?", (name,)).fetchone()
         if row is None:
             return None, None
-        return (None, row[1]) if row[1] is not None else (json.loads(row[0]), None)
+        number, value, size = row
+        if size is None:
+            return json.loads(value), None
+        found = Spooled(self.folder)
+        if size:
+            with self.con.blobopen("store", "data", number, readonly=True) as held:
+                while piece := held.read(PIECE):
+                    found.write(piece)
+        return None, found
 
     def close(self):
         self.con.close()
@@ -181,7 +220,9 @@ class Store:
 def _path(path) -> str:
     """A path the code names for a file: relative and made of plain names (freight.code). ValueError otherwise."""
     if not codes.plain_path(path):
-        raise ValueError(f"a file's path is relative, made of letters, digits, _, . and -: {path!r}")
+        raise ValueError(f"a file's path is relative, made of letters, digits, _, . and -: {str(path)[:200]!r}")
+    if len(path) > PATH or max(map(len, path.split("/"))) > NAME:
+        raise ValueError(f"a file's path holds at most {PATH} characters, {NAME} in each name: {path[:200]!r}")
     return path
 
 
@@ -221,15 +262,17 @@ class Job:
     local folder; resume: whether a former run of the same job may have left its journal there; since: the erasure
     mark of the depot the queue saw before the job (None: none looked for after); box: the sandbox the code runs in
     (None: the one the settings name, freight.sandbox.configured); readers: how many threads read the content the
-    code asks ahead (None: as the settings say, freight.readers.count);
+    code asks ahead (None: as the settings say, freight.readers.count); most: what the job may take; noting: what
+    is entered to change the notes of deliveries, so that no other process changes one at the same time;
     may_deliver: asked once, right before the delivery note is written, whether the job may write it: Cancelled when
     it may not."""
 
     def __init__(self, request: dict, depot: Depot, dock: Dock, work: Path, *, resume: bool = False,
-                 since: int | None = None, log=say, box=None, readers: int | None = None, may_deliver=lambda: True):
+                 since: int | None = None, log=say, box=None, readers: int | None = None, may_deliver=lambda: True,
+                 most: Most = Most(), noting=nullcontext):
         self.given, self.depot, self.dock, self.work = request, depot, dock, Path(work)
         self.resume, self.since, self.say, self.box = resume, since, log, box
-        self.reading, self.may_deliver = readers, may_deliver
+        self.reading, self.may_deliver, self.most, self.noting = readers, may_deliver, most, noting
         self.request = canonical(request)
 
     def plan(self) -> str:
@@ -282,6 +325,9 @@ class Job:
         self.log = Log()
         self.reader = Snapshot(self.depot, self.row, self.log.section(self.request["depot"], self.snapshot))
         self.files, self.open, self.joined = {}, {}, set()
+        self.folders, self.wrote = set(), 0  # the folders of its files; the bytes it wrote
+        self.disk = Disk(self.work, self.most.spare)
+        self.disk.need(0)
         self.journal, self.store = Journal(self.work / "journal"), Store(self.work / "store.sqlite")
         self.readers = readers_of.Readers(self.depot, self.reading or readers_of.count(threads()))
         try:
@@ -289,8 +335,10 @@ class Job:
             shutil.rmtree(code_folder, ignore_errors=True)
             codes.write(self.request["code"], code_folder)
             packages = self.request["code"].get("packages")
-            packages = installed.install(self.dock, packages, self.work) if packages else None
-            with Program(code_folder, self.request["code"]["entry"], self.box, packages, self.say) as program:
+            packages = installed.install(self.dock, packages, self.work, self.most.unpacked,
+                                         self.disk) if packages else None
+            with Program(code_folder, self.request["code"]["entry"], self.box, packages, self.say,
+                         self.work, self.most.seconds) as program:
                 self.program = program
                 return self._talk()
         finally:
@@ -319,14 +367,14 @@ class Job:
                 ended = self._settle(pending.popleft())
                 if ended is not None:
                     return ended
-            if len(pending) >= most:
+            if len(pending) >= most or sum(one.content.size for one in pending if one.content) > HELD:
                 wait([pending[0].read])
                 continue
             found = self.program.next(POLL if pending else None)
             if found is not None:
                 pending.append(self._take_up(*found))
 
-    def _take_up(self, message: dict, content: bytes | None) -> Taken:
+    def _take_up(self, message: dict, content: Spooled | None) -> Taken:
         """A message of the program taken up: a content read is checked and handed to the readers at once."""
         if message["type"] == "depot" and message.get("call") in AHEAD:
             return self._ahead(message, content)
@@ -343,26 +391,33 @@ class Job:
             result = message.get("result")
             result = {} if result is None else result
             if not isinstance(result, dict):
-                raise ProgramFailed(f"the program's result is an object: {result!r}")
+                raise ProgramFailed(f"the program's result is an object: {str(result)[:200]!r}")
+            try:
+                json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            except (ValueError, RecursionError) as error:
+                raise ProgramFailed(f"the program's result is no JSON a note can hold: {error}") from None
             return self._finish(result)
         if kind == "failed":
             raise ProgramFailed(f"the code failed: {message.get('reason') or 'no reason given'}")
         handler = self.handlers.get(kind)
         if handler is None:
-            raise ProgramFailed(f"the program sent {kind}, which the freight does not answer")
+            raise ProgramFailed(f"the program sent {kind[:200]}, which the freight does not answer")
         try:
             answer, data = handler(message, content)
+            self._step(message, content, answer, data)
         except (Refusal, KeyError, TypeError, ValueError) as error:
             raise _refused(kind, error) from None
-        self._step(message, content, answer, data)
+        finally:
+            if content is not None:
+                content.close()
         return None
 
-    def _step(self, message: dict, content: bytes | None, answer: dict, data: bytes | Spooled | None):
+    def _step(self, message: dict, content: Spooled | None, answer: dict, data: bytes | Spooled | None):
         """Count a message and its answer in the journal, and send the answer."""
         self.journal.step(_hash(message, content), _hash(answer, data))
         self.program.send(answer, data)
 
-    def _ahead(self, message: dict, content: bytes | None) -> Taken:
+    def _ahead(self, message: dict, content: Spooled | None) -> Taken:
         """A content read of the program, checked and handed to the readers."""
         try:
             asked, finish = self.reader.prepared(message["call"], message.get("args") or {})
@@ -407,77 +462,108 @@ class Job:
         files = {one["path"]: one for one in note.get("files") or []}
         if path not in files:
             raise ValueError(f"the input {name} has no file {path!r}")
-        if name not in self.joined:
-            self.log.join(deliveries.log(self.dock, note))
-            self.joined.add(name)
-        local = self.work / "inputs" / note["key"] / path
-        if not local.exists():
-            self.dock.fetch_into(files[path]["key"], files[path]["sha256"], local)
         size = files[path]["bytes"]
+        local = self.work / "inputs" / note["key"] / path
+        try:
+            if name not in self.joined:
+                self.log.join(deliveries.log(self.dock, note))
+                self.joined.add(name)
+            if not local.exists():
+                self.disk.need(size)
+                self.dock.fetch_into(files[path]["key"], files[path]["sha256"], local)
+        except (BadLog, WrongFile, Problem) as error:
+            raise ProgramFailed(f"the input {name}, the delivery {note['key']}, cannot be read on the dock: "
+                                f"{error}") from None
         start, end = (0, size) if span is None else span
         if not all(isinstance(one, int) and not isinstance(one, bool) for one in (start, end)) \
                 or not 0 <= start <= end <= size:
             raise ValueError(f"a span of the input {name}'s {path} ({size:,} bytes) is [start, end]: {span!r}")
+        found = Spooled(self.work)
         with open(local, "rb") as held:
             held.seek(start)
-            return {"type": "input"}, held.read(end - start)
+            while piece := held.read(min(PIECE, end - start - found.size)):
+                found.write(piece)
+        return {"type": "input"}, found
 
     def _taken(self, path: str):
+        """Count a new file of the delivery."""
         if path in self.files or path in self.open:
             raise ValueError(f"the file {path} is written twice")
+        above = {str(one) for one in PurePosixPath(path).parents} - {"."}
+        if path in self.folders or any(one in self.files or one in self.open for one in above):
+            raise ValueError(f"the file {path} is a folder of another file, or lies in one")
+        if len(self.files) + len(self.open) >= FILES:
+            raise ProgramFailed(f"the program writes more than {FILES:,} files")
+        self.folders |= above
 
-    def _deliver(self, path: str, local: Path | None, data: bytes | None, sha256: str, size: int) -> dict:
+    def _wrote(self, size: int):
+        """Count bytes the program writes, before they are."""
+        self.wrote += size
+        if self.wrote > self.most.written:
+            raise ProgramFailed(f"the program writes more than {self.most.written:,} bytes in all "
+                                "(FREIGHT_WRITTEN_BYTES)")
+        self.disk.need(size)
+
+    def _deliver(self, path: str, content: Path | Spooled | bytes, sha256: str, size: int) -> dict:
         """Put a file of the delivery on the dock, unless a former run of the job did: the answer."""
         key = f"{self.folder}/files/{path}"
         if not (self.journal.replaying and self.dock.holds(key)):
-            stored = self.dock.put(key, data if local is None else local, sha256)
+            stored = self.dock.put(key, content, sha256)
             if stored["sha256"] != sha256:
                 raise ProgramFailed(f"the dock holds {path} with the sha256 {stored['sha256']}, not {sha256}")
         self.files[path] = {"path": path, "key": key, "sha256": sha256, "bytes": size}
         return {"type": "written", "sha256": sha256}
 
-    def _write(self, message: dict, content: bytes | None):
+    def _write(self, message: dict, content: Spooled | None):
         path = _path(message["path"])
         self._taken(path)
-        content = content or b""
-        return self._deliver(path, None, content, hashlib.sha256(content).hexdigest(), len(content)), None
+        size, digest = 0 if content is None else content.size, hashlib.sha256()
+        self._wrote(size)
+        for piece in pieces(b"" if content is None else content):
+            digest.update(piece)
+        return self._deliver(path, content or b"", digest.hexdigest(), size), None
 
     def _open(self, message: dict, _content):
         path = _path(message["path"])
         self._taken(path)
         local = self.work / "files" / path
         local.parent.mkdir(parents=True, exist_ok=True)
-        self.open[path] = (open(local, "wb"), local, hashlib.sha256())
+        local.touch()
+        self.open[path] = (local, hashlib.sha256())
         return {"type": "opened"}, None
 
-    def _append(self, message: dict, content: bytes | None):
+    def _append(self, message: dict, content: Spooled | None):
         path = message["path"]
         if path not in self.open:
-            raise ValueError(f"the file {path!r} is not open")
-        held, _, digest = self.open[path]
-        held.write(content or b"")
-        digest.update(content or b"")
+            raise ValueError(f"the file {str(path)[:200]!r} is not open")
+        if content is not None:
+            local, digest = self.open[path]
+            self._wrote(content.size)
+            with open(local, "ab") as held:
+                for piece in content.pieces():
+                    held.write(piece)
+                    digest.update(piece)
         return {"type": "appended"}, None
 
     def _close(self, message: dict, _content):
         path = message["path"]
         if path not in self.open:
-            raise ValueError(f"the file {path!r} is not open")
-        held, local, digest = self.open.pop(path)
-        held.close()
-        answer = self._deliver(path, local, None, digest.hexdigest(), local.stat().st_size)
+            raise ValueError(f"the file {str(path)[:200]!r} is not open")
+        local, digest = self.open.pop(path)
+        answer = self._deliver(path, local, digest.hexdigest(), local.stat().st_size)
         local.unlink()
         return answer, None
 
-    def _put(self, message: dict, content: bytes | None):
+    def _put(self, message: dict, content: Spooled | None):
         if not isinstance(message["name"], str):
-            raise ValueError(f"a value's name is text: {message['name']!r}")
+            raise ValueError(f"a value's name is text: {str(message['name'])[:200]!r}")
+        self._wrote(len(json.dumps(message.get("value"))) if content is None else content.size)
         self.store.put(message["name"], message.get("value"), content)
         return {"type": "put"}, None
 
     def _get(self, message: dict, _content):
         if not isinstance(message["name"], str):
-            raise ValueError(f"a value's name is text: {message['name']!r}")
+            raise ValueError(f"a value's name is text: {str(message['name'])[:200]!r}")
         value, data = self.store.get(message["name"])
         return ({"type": "get"}, data) if data is not None else ({"type": "get", "value": value}, None)
 
@@ -515,8 +601,12 @@ class Job:
         without a mark."""
         if self.since is None:
             return note
-        found = self.depot.erasures(self.since)["erasures"]
-        if erasures.reach(self.dock, [note], found):
+        with self.noting():
+            found = self.depot.erasures(self.since)["erasures"]
+            reached, unreadable = erasures.reach(self.dock, [note], found)
+        if unreadable:  # the job wrote it moments ago: asked again when it resumes, from the same mark
+            raise Unavailable(f"the delivery {self.key} cannot be read back: {unreadable[self.key]}")
+        if reached:
             note = deliveries.of_key(self.dock, self.key)
             self.say(f"delivery {self.key}: an erasure carried out while it was made reached a text it read; "
                      "its files are deleted")

@@ -8,13 +8,22 @@ seconds, for as long as the service's patience since the first failure;
 then it raises Unavailable. Every call the freight makes can be made twice:
 it reads, or it puts the same bytes in the same place.
 
-Any other refusal is a Problem at once, with the code the service gave.
+Any other refusal is a Problem. A job, which has patience, takes for its own
+fault only what names one (FAULTS): a token no longer known, a page that is
+no answer of the service, or its `internal`, are the service's state, waited
+for as silence is. An answer without what its description promises is taken
+for one cut short.
 
-    Remote(name, client, patience)
+The first call, and one after VERSION_STANDS seconds or after an answer that
+did not come, asks the service its version before (freight.versions):
+WrongVersion for one this freight was not written for.
+
+    Remote(name, client, health, patience)
         call(request, read, again)   what read makes of the answer to a request
-        json(request)                the JSON of the answer
+        json(request, made)          the JSON of the answer, or what made takes of it
+        health()                     nothing once the service answers with a version that suits
         close()                      end the waits: a call that would be made again raises Unavailable
-    Spooled(folder)                  bytes gathered in memory, past IN_MEMORY in a file
+    Spooled(folder, most)            bytes gathered in memory, past most in a file
     pieces(content)                  the bytes of a content, piece after piece
     whole(answer)                    Cut for an answer that does not say where it ends
 """
@@ -27,10 +36,13 @@ from collections.abc import Callable, Iterator
 
 import httpx2
 
+from . import versions
 from .lines import WARNING, say
 
 FIRST, LONGEST = 0.1, 10.0  # seconds before the second try, and at most between two
 SILENT = (502, 503, 504)  # what a proxy answers for a service that does not
+FAULTS = ("invalid", "not_found", "refused", "digest_mismatch", "corrupt")  # refusals that name what was asked
+VERSION_STANDS = 60.0  # seconds a service's version is not asked again: it changes only when the service restarts
 PIECE = 1 << 20  # bytes read or sent at once
 IN_MEMORY = 32 << 20  # bytes of one answer kept in memory: a longer one goes to a file
 # connecting is quick or fails; an answer may wait on a snapshot listed for the first time, or on a file of many
@@ -57,12 +69,12 @@ class Cut(Exception):
 
 
 class Spooled:
-    """Bytes written once, then read once by pieces: in memory up to IN_MEMORY, else in a file of folder without a
+    """Bytes written once, then read by pieces: in memory up to most, else in a file of folder without a
     name, which goes with it."""
 
-    def __init__(self, folder=None):
+    def __init__(self, folder=None, most: int = IN_MEMORY):
         self.size = 0
-        self._file = tempfile.SpooledTemporaryFile(max_size=IN_MEMORY, dir=folder)
+        self._file = tempfile.SpooledTemporaryFile(max_size=most, dir=folder)
 
     def write(self, piece: bytes):
         self._file.write(piece)
@@ -95,40 +107,40 @@ def read_json(answer: httpx2.Response):
     answer.read()
     try:
         return json.loads(answer.content)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise Cut("its answer is not the JSON it announced") from None
 
 
 class Remote:
-    """The service called name, reached through a generated client. patience: the seconds a call is made again for a
-    service that does not answer (0: asked once)."""
+    """The service called name, reached through a generated client; health: the arguments of its
+    health call. patience: the seconds a call is made again for a service that does not answer (0: asked once)."""
 
-    def __init__(self, name: str, client, patience: float = 0):
+    def __init__(self, name: str, client, health: Callable[[], dict], patience: float = 0):
         self.name, self.patience = name, patience
-        self._http = client.get_httpx_client()
+        self._http, self._health = client.get_httpx_client(), health
         self._closed = threading.Event()
+        self._known: float | None = None  # when the service last said a version that suits
 
     def call(self, request: Callable[[], dict], read: Callable[[httpx2.Response], object], again: tuple = ()):
         """What read makes of the answer, open and not read yet, to the request (the arguments the generated client
         gives its HTTP client, made anew for each try). again: codes of refusals that ask for the same call again.
-        Unavailable, or Problem for a refusal."""
+        Unavailable, WrongVersion, or Problem for a refusal."""
         since, wait = None, FIRST
         while True:
             try:
-                arguments = request()
-                with self._http.stream(**arguments) as answer:
-                    if not answer.is_success:
-                        raise self._problem(answer)
-                    found = read(answer)
+                if self._known is None or time.monotonic() - self._known > VERSION_STANDS:
+                    self._ask_version()
+                found = self._once(request, read)
                 if since is not None:
                     say(f"the {self.name} answers again")
                 return found
             except (httpx2.TransportError, httpx2.DecodingError, Cut) as error:
                 why = f"{type(error).__name__}: {error}"
             except Problem as error:
-                if error.code != "unavailable" and error.status not in SILENT and error.code not in again:
+                if not self._waited_for(error) and error.code not in again:
                     raise
                 why = str(error)
+            self._known = None
             now = time.monotonic()
             if since is None:
                 since = now
@@ -139,15 +151,48 @@ class Remote:
                 raise Unavailable(f"the {self.name} does not answer: {why}")
             wait = min(2 * wait, LONGEST)
 
-    def json(self, request: Callable[[], dict]):
-        return self.call(request, read_json)
+    def _waited_for(self, error: Problem) -> bool:
+        if error.code == "unavailable" or error.status in SILENT:
+            return True
+        return bool(self.patience) and error.code not in FAULTS and error.status not in (400, 404, 409, 416, 422)
+
+    def _once(self, request: Callable[[], dict], read: Callable[[httpx2.Response], object]):
+        with self._http.stream(**request()) as answer:
+            if not answer.is_success:
+                raise self._problem(answer)
+            return read(answer)
+
+    def _ask_version(self):
+        said = self._once(self._health, lambda answer: answer.headers.get(versions.HEADER))
+        versions.check(self.name, said)
+        self._known = time.monotonic()
+
+    def health(self):
+        """Asked once, whatever the patience."""
+        try:
+            self._ask_version()
+        except (httpx2.TransportError, httpx2.DecodingError) as error:
+            raise Unavailable(f"the {self.name} does not answer: {type(error).__name__}: {error}") from None
+        except Problem as error:
+            if error.code == "unavailable" or error.status in SILENT:
+                raise Unavailable(f"the {self.name} does not answer: {error}") from None
+            raise
+
+    def json(self, request: Callable[[], dict], made: Callable = lambda found: found):
+        def read(answer: httpx2.Response):
+            found = read_json(answer)
+            try:
+                return made(found)
+            except (KeyError, TypeError, IndexError, ValueError, AttributeError) as error:
+                raise Cut(f"its answer lacks what its description promises: {type(error).__name__} {error}") from None
+        return self.call(request, read)
 
     def _problem(self, answer: httpx2.Response) -> Problem:
         answer.read()
         try:
             said = json.loads(answer.content)
             return Problem(f"the {self.name} says {said['code']}: {said['detail']}", said["code"], answer.status_code)
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             return Problem(f"the {self.name} answers {answer.status_code}", None, answer.status_code)
 
     def close(self):

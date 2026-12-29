@@ -10,8 +10,9 @@ that one does not answer.
         job(id, wait), jobs(limit), cancel(id)
         deliveries(after, limit), delivery(key), reads(key, after, limit)
         check()                       the erasures since the last check applied
-    Invalid, NotFound                 what a call refuses, beside Refused, freight.jobs' Busy, Ended and NoJob,
-                                      SandboxUnavailable, and freight.remote's Unavailable and Problem
+    Invalid, NotFound                 what a call refuses, beside Refused, freight.jobs' Busy, Ended, NoJob and
+                                      QueueFull, SandboxUnavailable, freight.versions' WrongVersion, and
+                                      freight.remote's Unavailable and Problem
 """
 
 import threading
@@ -28,10 +29,12 @@ from .reads import Log
 from .remote import BRISK, Problem, Unavailable
 from .requests import Refused, check_sent, delivery_key
 from .settings import Settings
+from .versions import WrongVersion
 
 LOOK = 0.1  # seconds between two looks at a job a caller waits for
 PROBED = 60.0  # seconds the answer of the sandbox's probe stands: each one starts a program
 LOGS = 4  # read logs kept in memory for the pages that follow
+CHECKING = 30.0  # seconds a caller waits for another check of the erasures to end
 
 
 class Invalid(ValueError):
@@ -44,14 +47,14 @@ class NotFound(LookupError):
 
 class Service:
     def __init__(self, settings: Settings):
-        self.settings, self.queue = settings, Queue(settings.home)
+        self.settings, self.queue = settings, Queue(settings.home, settings.queued)
         self.depot = Depot(settings.depot, timeout=BRISK)
         self.dock = Dock(settings.dock, settings.dock_token, timeout=BRISK)
         self.pages = deliveries.Pages(self.dock)
-        self._checking = threading.Lock()  # one check at a time: two would write one note over the other
         self._probing = threading.Lock()
         self._probed: tuple[float, str | None, str] | None = None  # (when, what the probe said, why it failed)
         self._logs: OrderedDict[str, Log] = OrderedDict()  # {a log's sha256: the log}, the last asked last
+        self._logging = threading.Lock()  # one log read at a time: a large one takes much memory
 
     # The freight itself
 
@@ -73,7 +76,7 @@ class Service:
         def answers(ask) -> bool:
             try:
                 return ask() in (None, "confined")
-            except (Unavailable, Problem, sandboxes.SandboxUnavailable):
+            except (Unavailable, Problem, WrongVersion, sandboxes.SandboxUnavailable):
                 return False
         return {"sandbox": answers(self._probe), "depot": answers(self.depot.health), "dock": answers(self.dock.health)}
 
@@ -136,8 +139,8 @@ class Service:
         return found
 
     def reads(self, key: str, after: str | None, limit: int) -> dict:
-        if after is not None and not (after.isascii() and after.isdigit()):
-            raise Invalid(f"after: not a place a page gave: {after!r}")
+        if after is not None and not (after.isascii() and after.isdigit() and len(after) < 20):
+            raise Invalid(f"after: not a place a page gave: {after[:40]!r}")
         log, start = self._log(self.delivery(key)), int(after or 0)
         found = log.page(start, limit)
         end = start + len(found)
@@ -146,12 +149,12 @@ class Service:
     def _log(self, note: dict) -> Log:
         """The delivery's read log, those asked last kept: the pages of one ask for it again and again."""
         name = (note.get("reads") or {}).get("sha256")
-        found = self._logs.pop(name, None) or deliveries.log(self.dock, note)
-        self._logs[name] = found
-        while len(self._logs) > LOGS:
-            self._logs.popitem(last=False)
+        with self._logging:
+            found = self._logs.pop(name, None) or deliveries.log(self.dock, note)
+            self._logs[name] = found
+            while len(self._logs) > LOGS:
+                self._logs.popitem(last=False)
         return found
 
     def check(self) -> dict:
-        with self._checking:
-            return erasures.check(self.queue, self.depot, self.dock)
+        return erasures.check(self.queue, self.depot, self.dock, CHECKING)

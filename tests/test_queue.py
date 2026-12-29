@@ -83,13 +83,13 @@ def test_an_erasure_deletes_the_files_of_the_deliveries_that_read_its_text_s_con
     log = freight.pages(f"/v1/deliveries/{made['key']}/reads", "reads")
     (read,) = [one["id"] for one in log if one["credited"]]
     listed = [one["id"] for one in log if not one["credited"]]
-    assert len(listed) == 5 and check(freight) == {"mark": 0, "erasures": [], "reached": []}
+    assert len(listed) == 5 and check(freight) == {"mark": 0, "erasures": [], "reached": [], "unreadable": []}
     # a text only listed, or whose credits were asked, is in the log, but its erasure reaches nothing
     skipped = freight.depot.erase(listed[0])
-    assert check(freight) == {"mark": 1, "erasures": [skipped], "reached": []}
+    assert check(freight) == {"mark": 1, "erasures": [skipped], "reached": [], "unreadable": []}
     assert freight.dock.note(made["key"])["erasures"] == []
     erased = freight.depot.erase(read)
-    assert check(freight) == {"mark": 2, "erasures": [erased], "reached": [made["key"]]}
+    assert check(freight) == {"mark": 2, "erasures": [erased], "reached": [made["key"]], "unreadable": []}
     note = freight.ask("GET", f"/v1/deliveries/{made['key']}")
     assert [one["id"] for one in note["erasures"]] == [erased]
     assert datetime.fromisoformat(note["erasures"][0]["found_at"]).tzinfo
@@ -100,7 +100,7 @@ def test_an_erasure_deletes_the_files_of_the_deliveries_that_read_its_text_s_con
         with pytest.raises(Refusal, match=said) as refused:
             freight.ask("POST", "/v1/jobs", request)
         assert refused.value.code == "refused"
-    assert check(freight) == {"mark": 2, "erasures": [], "reached": []}
+    assert check(freight) == {"mark": 2, "erasures": [], "reached": [], "unreadable": []}
 
 
 def test_a_request_applies_the_erasures_nobody_checked_before_it_is_answered(freight):

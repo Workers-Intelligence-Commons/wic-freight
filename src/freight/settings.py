@@ -6,6 +6,7 @@ the environment, else from the `.env` file of the working folder.
     address(name)        the address of a service a setting names; SettingWrong for anything but http(s)://
     seconds(name, most)  a number of seconds a setting gives, most by default
     whole(name)          a whole number of at least 1 a setting gives, None when it is named nowhere
+    Most                 what one job may take beside its program's memory and processor (freight.sandbox.Limits)
     Settings.read()      what the service runs with
 """
 
@@ -16,6 +17,8 @@ from urllib.parse import urlsplit
 
 ENV_FILE = ".env"
 RETRY = 600.0  # seconds a job tries again for a depot or a dock that stopped answering, by default
+QUEUED = 10_000  # the jobs that wait at once, by default
+CONNECTIONS = 256  # the callers answered at once, by default
 PORTS = {"DEPOT": 8000, "DOCK": 8001, "FREIGHT": 8002}  # the services an address names, each with its usual port
 
 
@@ -89,23 +92,43 @@ def whole(name: str, environ=None) -> int | None:
 
 
 @dataclass(frozen=True)
+class Most:
+    """What one job may take: seconds, how long its program may run (None: no limit); written, the bytes it may
+    write in all, in files and in the store; unpacked, the bytes its packages may hold once unpacked; spare, the
+    bytes left free on the disk of the freight's home, whatever a job writes there."""
+    seconds: int | None = None
+    written: int = 1 << 40
+    unpacked: int = 64 << 30
+    spare: int = 1 << 30
+
+
+@dataclass(frozen=True)
 class Settings:
     """What the service runs with: home, its own folder; depot and dock, the addresses of the two services;
     public_depot, the depot's public address when it is another one (None: it is not); dock_token, the token the
-    dock knows it by; retry, the seconds a job tries again for a service that stopped answering."""
+    dock knows it by; retry, the seconds a job tries again for a service that stopped answering; most, what one job
+    may take; queued, the jobs that wait at once; connections, the callers answered at once."""
     home: str
     depot: str
     dock: str
     dock_token: str = field(repr=False)
     public_depot: str | None = None
     retry: float = RETRY
+    most: Most = Most()
+    queued: int = QUEUED
+    connections: int = CONNECTIONS
 
     @classmethod
     def read(cls) -> "Settings":
         """SettingMissing or SettingWrong for one the freight cannot run with, those each job reads for itself
         (freight.readers, freight.sandbox) included, so a wrong one is told of before any job fails of it."""
-        for name in ("FREIGHT_READERS", "FREIGHT_MEMORY", "FREIGHT_CPU_SECONDS"):
+        for name in ("FREIGHT_READERS", "FREIGHT_MEMORY", "FREIGHT_PROCESSES", "FREIGHT_CPU_SECONDS"):
             whole(name)
+        most = Most(seconds=whole("FREIGHT_JOB_SECONDS"), written=whole("FREIGHT_WRITTEN_BYTES") or Most.written,
+                    unpacked=whole("FREIGHT_PACKAGES_BYTES") or Most.unpacked,
+                    spare=whole("FREIGHT_SPARE_BYTES") or Most.spare)
         return cls(home=needed("FREIGHT_HOME"), depot=address("DEPOT"), dock=address("DOCK"),
                    dock_token=needed("DOCK_TOKEN"), public_depot=setting("DEPOT_URL"),
-                   retry=seconds("FREIGHT_RETRY_SECONDS", RETRY))
+                   retry=seconds("FREIGHT_RETRY_SECONDS", RETRY), most=most,
+                   queued=whole("FREIGHT_QUEUED") or QUEUED,
+                   connections=whole("FREIGHT_CONNECTIONS") or CONNECTIONS)

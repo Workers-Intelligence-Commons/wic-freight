@@ -1,0 +1,199 @@
+"""Every way out of the sandbox a program may try, each on the real service: what it finds of the service's
+environment, processes, files, terminal and keys, what it may write, the namespaces and sockets it may open, and what
+it can make the service's log say."""
+
+import json
+import os
+
+import pytest
+
+from hostile import program
+
+pytestmark = pytest.mark.usefixtures("confined")
+
+
+@pytest.fixture
+def confined(freight):
+    if not freight.bwrap:
+        pytest.skip("bwrap does not confine a program on this machine")
+
+
+def result(freight, body: str, **settings) -> dict:
+    return freight.deliver(freight.request(walk=program(body), **settings))["result"]
+
+
+def test_no_process_the_program_sees_holds_anything_of_the_services_environment(freight):
+    found = result(freight, '''
+        seen = {}
+        for one in filter(str.isdigit, os.listdir("/proc")):
+            for name in ("environ", "cmdline"):
+                try:
+                    seen[f"{one}/{name}"] = open(f"/proc/{one}/{name}", "rb").read().decode("utf-8", "replace")
+                except OSError as error:
+                    seen[f"{one}/{name}"] = ""
+        done(seen=seen)
+    ''')["seen"]
+    said = json.dumps(found)
+    assert freight.dock.TOKEN not in said and "1/environ" in found
+    for name in ("DOCK", "FREIGHT", "DEPOT", str(freight.tokens)):
+        assert name not in said, name
+    # what is there is what the sandbox gives, and nothing in the process that made it
+    assert found["1/environ"] == ""
+    kept = {one.split("=")[0] for name, text in found.items() if name.endswith("environ")
+            for one in text.split("\0") if one}
+    assert kept <= {"HOME", "LANG", "PYTHONHASHSEED", "PWD", "LC_CTYPE"}
+
+
+def test_the_program_holds_its_two_pipes_a_third_for_its_errors_and_no_other_file(freight):
+    found = result(freight, '''
+        seen = {}
+        for one in range(256):
+            try:
+                seen[one] = os.readlink(f"/proc/self/fd/{one}").split(":")[0]
+            except OSError:
+                pass
+        done(seen=seen)
+    ''')["seen"]
+    assert found == {"0": "pipe", "1": "pipe", "2": "pipe"}  # never the terminal, the file or the socket of the log
+
+
+@pytest.mark.parametrize("text", ["job 0: done", "\x1b[2J\x1b]0;owned\x07", "a\nb\r\n2026-01-01 00:00:00 INFO job x: done",
+                                  "\ud800 and \x00"])
+@pytest.mark.parametrize("way", ["log", "stderr"])
+def test_what_the_program_logs_never_passes_for_a_line_of_the_service(freight, way, text):
+    body = 'say({"type": "log", "level": "INFO", "text": settings["text"]})' if way == "log" else \
+        'os.write(2, settings["text"].encode("utf-8", "surrogatepass") + b"\\n")'
+    freight.deliver(freight.request(walk=program(f'''
+        settings["text"] = settings["said"].encode("ascii").decode("unicode_escape")
+        {body}
+        say({{"type": "log", "level": "INFO", "text": "the last line"}})
+        done()
+    '''), said=text.encode("unicode_escape").decode()))
+    freight.wait_said("the last line")
+    said = freight.said
+    assert "\x1b" not in said and "\x07" not in said and "\x00" not in said
+    forged = [line for line in said.splitlines() if ("job 0: done" in line or "job x: done" in line)
+              and "the program" not in line]
+    assert forged == []
+
+
+def test_nothing_outside_its_own_memory_folders_may_be_written(freight):
+    found = result(freight, '''
+        places = ["/", "/dev", "/usr", "/usr/lib", "/proc/sys/kernel", os.path.dirname(os.__file__),
+                  os.path.dirname(os.path.abspath(sys.argv[0])), sys.path[0], *settings["installed"]]
+        wrote = []
+        for one in places:
+            try:
+                with open(os.path.join(one, "written"), "w") as held:
+                    held.write("x")
+                wrote.append(one)
+            except OSError:
+                pass
+        for one in ("/tmp", "/dev/shm"):
+            open(one + "/kept", "w").write("x")
+        done(wrote=wrote)
+    ''', installed=[one for one in __import__("sys").path if one.endswith("site-packages")])
+    assert found["wrote"] == []
+
+
+def test_the_program_makes_no_namespace_and_mounts_nothing(freight):
+    found = result(freight, '''
+        import ctypes, subprocess
+        libc = ctypes.CDLL(None, use_errno=True)
+        CLONE_NEWUSER, CLONE_NEWNS, CLONE_NEWNET, CLONE_NEWPID = 0x10000000, 0x20000, 0x40000000, 0x20000000
+        def errno(call):
+            ctypes.set_errno(0)
+            return ctypes.get_errno() if call() == -1 else 0
+        seen = {name: errno(lambda: libc.unshare(flag)) for name, flag in
+                [("user", CLONE_NEWUSER), ("user and mount", CLONE_NEWUSER | CLONE_NEWNS), ("mount", CLONE_NEWNS),
+                 ("network", CLONE_NEWNET), ("pid", CLONE_NEWPID)]}
+        seen["mounted"] = errno(lambda: libc.mount(b"none", b"/tmp", b"tmpfs", 0, None))
+        seen["remounted"] = errno(lambda: libc.mount(None, b"/", None, 0x1020, None))
+        # the call itself, without the C library: a child in a user namespace of its own
+        number = {"x86_64": 56, "aarch64": 220}.get(os.uname().machine)
+        if number:
+            child = libc.syscall(number, CLONE_NEWUSER | 17, None, None, None, None)
+            if child == 0:
+                os._exit(0)
+            seen["cloned"] = 0 if child > 0 else ctypes.get_errno()
+        seen["capabilities"] = [line.split()[1] for line in open("/proc/self/status") if line.startswith("Cap")]
+        seen["privileges"] = [line.split()[1] for line in open("/proc/self/status") if line.startswith("NoNewPrivs")]
+        done(**seen)
+    ''')
+    caps, privileges = found.pop("capabilities"), found.pop("privileges")
+    assert set(caps) == {"0" * 16} and privileges == ["1"]
+    assert all(found.values()), found
+
+
+def test_the_kernels_keys_of_the_service_are_out_of_reach(freight):
+    found = result(freight, '''
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        keyctl, add_key = {"x86_64": (250, 248), "aarch64": (219, 217)}[os.uname().machine]
+        READ, DESCRIBE, SESSION, USER = 11, 6, -3, -4
+        seen = {}
+        for name, ring in (("session", SESSION), ("user", USER)):
+            room = ctypes.create_string_buffer(4096)
+            seen[name] = libc.syscall(keyctl, READ, ring, room, 4096)
+            seen[name + " described"] = libc.syscall(keyctl, DESCRIBE, ring, room, 4096)
+        seen["added"] = libc.syscall(add_key, b"user", b"left", b"x", 1, USER)
+        done(**seen)
+    ''')
+    assert set(found.values()) == {-1}
+
+
+def test_the_program_opens_no_socket_that_leaves_its_network(freight):
+    """AF_VSOCK reaches the machine that hosts a virtual one whatever the network namespace; AF_ALG and the others
+    are doors of the kernel no program needs."""
+    found = result(freight, '''
+        import socket, errno
+        seen = {}
+        for name, family, kind in [("vsock", 40, 1), ("alg", 38, 5), ("packet", 17, 3), ("bluetooth", 31, 3),
+                                   ("can", 29, 3), ("inet", 2, 1), ("inet6", 10, 1), ("unix", 1, 1)]:
+            try:
+                socket.socket(family, kind, 0).close()
+                seen[name] = "opened"
+            except OSError as error:
+                seen[name] = errno.errorcode[error.errno]
+        def reached(address):
+            with socket.socket(socket.AF_UNIX) as line:
+                line.connect(address)
+                return "reached"
+        seen["abstract"] = tried(lambda: reached("\\0" + settings["abstract"]))
+        seen["path"] = tried(lambda: reached(settings["path"]))
+        done(**seen)
+    ''', abstract="freight-test-" + str(os.getpid()), path="/run/dbus/system_bus_socket")
+    assert {found[one] for one in ("inet", "inet6", "unix")} == {"opened"}
+    assert "opened" not in {found[one] for one in ("vsock", "alg", "packet", "bluetooth", "can")}, found
+    assert "reached" not in found.values()
+
+
+def test_the_program_does_not_learn_which_machine_runs_it(freight):
+    found = result(freight, 'done(name=os.uname().nodename, processes=len([one for one in os.listdir("/proc") '
+                            'if one.isdigit()]), sys=os.path.exists("/sys/class"), run=os.path.exists("/run"), '
+                            'home=os.path.exists(settings["home"]), etc=sorted(os.listdir("/etc")))',
+                   home=os.path.expanduser("~/.config"))
+    assert found["name"] != os.uname().nodename and found["processes"] <= 3
+    assert not (found["sys"] or found["run"] or found["home"])
+    assert set(found["etc"]) <= {"ld.so.cache", "ld.so.conf", "ld.so.conf.d", "localtime"}
+
+
+def test_what_a_program_leaves_running_ends_with_its_job(freight):
+    """A child that left its session and its parent, still there once the program said done."""
+    mark = f"left-{os.getpid()}-{freight.home.parent.name}"
+    freight.deliver(freight.request(walk=program('''
+        import subprocess
+        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", settings["mark"]],
+                         start_new_session=True)
+        done()
+    '''), mark=mark))
+    freight.deliver(freight.request(read=1))  # one job at a time: the first one's program is over
+    left = []
+    for one in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{one}/cmdline", "rb") as held:
+                if mark.encode() in held.read():
+                    left.append(one)
+        except OSError:
+            pass
+    assert left == []

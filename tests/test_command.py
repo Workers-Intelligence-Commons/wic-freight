@@ -28,7 +28,7 @@ def test_the_command_asks_the_service_for_everything_a_caller_wants(freight):
                                                                                         note["key"])[1])]
     code, said = called(freight, "reads", note["key"])
     assert {one["id"]: one["flags"] for one in map(json.loads, said.splitlines())} == freight.flags(note)
-    assert json.loads(called(freight, "check")[1]) == {"mark": 0, "erasures": [], "reached": []}
+    assert json.loads(called(freight, "check")[1]) == {"mark": 0, "erasures": [], "reached": [], "unreadable": []}
     code, said = called(freight, "cancel", job["id"])
     assert code == 1 and "ended already" in said
     file.write_text(json.dumps(freight.request(fail="boom")))

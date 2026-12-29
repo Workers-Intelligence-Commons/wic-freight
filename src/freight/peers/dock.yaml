@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: wic-dock
-  version: "1"
+  version: 0.1.0
   license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
   description: |
     The dock keeps what machines made: files, JSON records, results that can be made again, and the logs of runs. It
@@ -34,7 +34,13 @@ paths:
       summary: Whether the dock can answer
       security: []
       responses:
-        "204": {description: "The dock answers, and so does what it keeps its files on"}
+        "204":
+          description: The dock answers, and so does what it keeps its files on
+          headers:
+            Service-Version:
+              description: The version of the service, the one `info.version` gives here
+              required: true
+              schema: {type: string}
         default: {$ref: "#/components/responses/Problem"}
   /v1/files:
     get:

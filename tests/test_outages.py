@@ -72,6 +72,7 @@ def test_a_job_outlives_more_outages_than_stops_of_the_service(stopped):
         while freight.ask("GET", f"/v1/jobs/{job}")["restarts"] < times:
             assert time.monotonic() < until, freight.said
             time.sleep(0.05)
+        freight.wait_said("no job runs: the depot does not answer", times)
         if times < 5:
             held = freight.depot.hold("findCredits" if times == 4 else "readListing")
             freight.depot.silent = None
