@@ -2,6 +2,8 @@
 page.
 
     freight serve [--host H] [--port N]   run the service: answer its callers and run its queue, until stopped
+    freight token NAME [--remove]   give the caller NAME a token, printed once, or take it away: the file
+                                    FREIGHT_TOKENS names keeps its SHA-256 alone
     freight sandbox                 run a probe in the sandbox the code of a request runs in, on this machine, and
                                     say whether it is confined (no network, no home folder)
 
@@ -53,6 +55,9 @@ def _parser() -> argparse.ArgumentParser:
     served = commands.add_parser("serve", help="run the service")
     served.add_argument("--host", default="127.0.0.1", help="the address to listen on (this machine alone by default)")
     served.add_argument("--port", type=int, default=PORTS["FREIGHT"], help="the port, 0 for any free one")
+    token = commands.add_parser("token", help="give a caller a token, or take it away")
+    token.add_argument("name")
+    token.add_argument("--remove", action="store_true")
     commands.add_parser("sandbox", help="check the sandbox the code of a request runs in")
     asked = commands.add_parser("request", help="ask for work")
     asked.add_argument("file")
@@ -103,6 +108,7 @@ def serve(host: str, port: int) -> int:
             server.shutdown()
 
     def interrupted(*_):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # it is stopping: a second one must not cut that short
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, interrupted)
     running = threading.Thread(target=run, name="runner")
@@ -168,6 +174,15 @@ def main(argv=None) -> int:
     try:
         if args.command == "serve":
             return serve(args.host, args.port)
+        if args.command == "token":
+            from freight.settings import needed
+
+            from . import tokens
+            if args.remove:
+                tokens.remove(needed("FREIGHT_TOKENS"), args.name)
+            else:
+                print(tokens.add(needed("FREIGHT_TOKENS"), args.name))
+            return 0
         if args.command == "sandbox":
             from freight import sandbox
 

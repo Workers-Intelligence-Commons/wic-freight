@@ -10,8 +10,8 @@ job writes there.
 
 import errno
 import shutil
+import sqlite3
 from pathlib import Path
-
 
 SQLITE = ("database or disk is full", "disk I/O error")  # what SQLite says of it, the second for its shared memory
 
@@ -34,4 +34,4 @@ class Disk:
 def is_full(error: BaseException) -> bool:
     return isinstance(error, Full) or \
         (isinstance(error, OSError) and error.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", None))) or \
-        any(said in str(error) for said in SQLITE)
+        (isinstance(error, sqlite3.Error) and any(said in str(error) for said in SQLITE))

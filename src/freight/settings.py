@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 ENV_FILE = ".env"
 RETRY = 600.0  # seconds a job tries again for a depot or a dock that stopped answering, by default
 QUEUED = 10_000  # the jobs that wait at once, by default
+ARRIVING = 300.0  # seconds a request has to arrive whole, by default
 CONNECTIONS = 256  # the callers answered at once, by default
 PORTS = {"DEPOT": 8000, "DOCK": 8001, "FREIGHT": 8002}  # the services an address names, each with its usual port
 
@@ -107,7 +108,8 @@ class Settings:
     """What the service runs with: home, its own folder; depot and dock, the addresses of the two services;
     public_depot, the depot's public address when it is another one (None: it is not); dock_token, the token the
     dock knows it by; retry, the seconds a job tries again for a service that stopped answering; most, what one job
-    may take; queued, the jobs that wait at once; connections, the callers answered at once."""
+    may take; queued, the jobs that wait at once; connections, the callers answered at once; arriving, the seconds a
+    request has to arrive whole."""
     home: str
     depot: str
     dock: str
@@ -117,6 +119,7 @@ class Settings:
     most: Most = Most()
     queued: int = QUEUED
     connections: int = CONNECTIONS
+    arriving: float = ARRIVING
 
     @classmethod
     def read(cls) -> "Settings":
@@ -131,4 +134,5 @@ class Settings:
                    dock_token=needed("DOCK_TOKEN"), public_depot=setting("DEPOT_URL"),
                    retry=seconds("FREIGHT_RETRY_SECONDS", RETRY), most=most,
                    queued=whole("FREIGHT_QUEUED") or QUEUED,
-                   connections=whole("FREIGHT_CONNECTIONS") or CONNECTIONS)
+                   connections=whole("FREIGHT_CONNECTIONS") or CONNECTIONS,
+                   arriving=seconds("FREIGHT_REQUEST_SECONDS", ARRIVING))

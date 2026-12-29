@@ -1,0 +1,85 @@
+{
+ "check": "cce008420f78fb1dc1814ba6760a48041a977f52183a406adffdbfdbc93fe134",
+ "code": {
+  "bytes": 3204,
+  "key": "deliveries/d211994b0842e8a589f969634506dc113150469b85872298707f9f834670b093/code.json",
+  "sha256": "de7925622dd57de03f3186b2e56c5e64f2e09225143c8ed2cfd336467c2e302c"
+ },
+ "depot": "temoin",
+ "erasures": [],
+ "files": [
+  {
+   "bytes": 13,
+   "key": "deliveries/d211994b0842e8a589f969634506dc113150469b85872298707f9f834670b093/files/summary.json",
+   "path": "summary.json",
+   "sha256": "4c39115cbc11c1e6bd337c1f935cc7a1bdad7bcb5c02fc38dfad24885a71d3c1"
+  },
+  {
+   "bytes": 19755,
+   "key": "deliveries/d211994b0842e8a589f969634506dc113150469b85872298707f9f834670b093/files/texts.txt",
+   "path": "texts.txt",
+   "sha256": "dff11679b017e56c627d41cf53db3d962d26383a3959148e43e77644474d67ff"
+  }
+ ],
+ "format": 2,
+ "id": "030ac1c17857a551b8fdff57043d593ec68ebb8626d47232c335c0c9f2d97fa7",
+ "inputs": {},
+ "key": "d211994b0842e8a589f969634506dc113150469b85872298707f9f834670b093",
+ "made_at": "2026-12-28T15:34:52.087682+00:00",
+ "origin": {
+  "repository_commit": null,
+  "repository_dirty": null
+ },
+ "reads": {
+  "bytes": 245,
+  "credited": 40,
+  "key": "deliveries/d211994b0842e8a589f969634506dc113150469b85872298707f9f834670b093/reads",
+  "revisions": 41,
+  "sha256": "e8abe0095ed9357f24c0ae03b7a21a761046c9c011736ae6caab26a27698bc0b"
+ },
+ "request": {
+  "code": {
+   "entry": "walk:main",
+   "sha256": "2ee9eff68bf13eee5edf8a48d45cf7b2fbf1ec60930c44af5b20ea17060b659a"
+  },
+  "depot": "temoin",
+  "inputs": {},
+  "settings": {
+   "page": 7
+  },
+  "snapshot": {
+   "change": 4,
+   "digest": "68dcda9902e539ebe7d6e52c9d64aba6a97b4e80d3c9dcab62bd570a0145ec72",
+   "name": "2026-12-28T15-34-51Z",
+   "owner": null
+  }
+ },
+ "result": {
+  "blob": "0001",
+  "count": 40,
+  "inputs": {},
+  "licenses": [
+   [
+    "MIT"
+   ]
+  ],
+  "missing": null,
+  "summary": [
+   "kinds",
+   "licenses",
+   "owners",
+   "plain_tagsets",
+   "tags",
+   "version"
+  ],
+  "texts": 40,
+  "threads": 9
+ },
+ "snapshot": {
+  "change": 4,
+  "digest": "68dcda9902e539ebe7d6e52c9d64aba6a97b4e80d3c9dcab62bd570a0145ec72",
+  "id": "temoin-1",
+  "name": "2026-12-28T15-34-51Z",
+  "owner": "temoin"
+ }
+}

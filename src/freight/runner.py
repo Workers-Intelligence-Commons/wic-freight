@@ -16,11 +16,10 @@ and only what the job asks is refused, the job is set aside and the others
 run (Queue.give_up); it is then tried for BRIEF seconds alone, until it comes
 further. A disk without room is waited for in the same way.
 
-A job that ended without
-a delivery leaves nothing: its work folder is removed, and so are the files
-it put under its delivery's files/ on the dock when the dock holds no note
-of that key, so no file of a delivery stays that no note names and no
-erasure could reach. A dock that does not answer then is asked again, before
+A job that ended without a delivery leaves nothing: its work folder is
+removed, and so are the files it put under its delivery's files/ on the dock
+when the dock holds no note of that key, so no file of a delivery stays that
+no note names and no erasure could reach. A dock that does not answer then is asked again, before
 any other job runs.
 
     Runner(settings).run(stop)   run the queue until stop, a threading.Event, is set
@@ -33,6 +32,7 @@ import signal
 import sqlite3
 import threading
 import traceback
+from contextlib import suppress
 from multiprocessing.connection import wait
 
 from . import bounds, deliveries, disk, erasures, lock
@@ -98,21 +98,29 @@ class Runner:
             process.start()
             while process.is_alive():
                 process.join(POLL)
-                if stop.is_set() or self.queue.phase(row["id"]) == "cancelled":
+                if stop.is_set() or self._cancelled(row["id"]):
                     process.kill()  # a job's process heeds no gentler signal
                     process.join()
             bounds.sweep()
             if stop.is_set():
-                self.queue.put_back(row["id"], self._progress(row["key"]))
+                with suppress(sqlite3.OperationalError):  # a full disk: the job is taken up at the next start
+                    self.queue.put_back(row["id"], self._progress(row["key"]))
                 return
             if process.exitcode == FULL:
                 self._written(stop, lambda: self.queue.give_up(row["id"], "the freight's disk is full",
                                                                self._progress(row["key"])))
-            problem = f"the job's process ended before it answered (exit code {process.exitcode})"
-            self._written(stop, lambda: self.queue.end(row["id"], "failed", problem=problem))
+            self._written(stop, lambda: self.queue.take_up(self._progress))  # a process killed before its last word
             state = self.queue.state(row["id"])
             given_up = row["id"] if state["state"] == "queued" else None
             say(f"job {row['id']}: {state['state']}" + (f", {state['problem']}" if state["problem"] else ""))
+
+    def _cancelled(self, job: str) -> bool:
+        try:
+            return self.queue.phase(job) == "cancelled"
+        except sqlite3.OperationalError as error:
+            if not disk.is_full(error):
+                raise
+            return False  # asked again at the next look
 
     def _progress(self, key: str) -> int:
         """How far the job of that key came: the bytes of its journal."""
@@ -122,16 +130,18 @@ class Runner:
             return 0
 
     def _written(self, stop: threading.Event, act):
-        """What act gives; it is tried again for as long as the disk has no room for the queue."""
+        """What act gives, None once stopped; it is tried again for as long as the disk has no room for the queue."""
         told = False
         while True:
             try:
                 return act()
             except (sqlite3.OperationalError, OSError) as error:
-                if not disk.is_full(error) or stop.is_set():
+                if not disk.is_full(error):
                     raise
+                if stop.is_set():
+                    return None  # what was to be written is worked out again at the next start
                 if not told:
-                    say(f"the freight's disk is full, and its queue waits for some room: {error}", ERROR)
+                    say(f"the freight's disk has no room for its queue, which waits for some: {error}", ERROR)
                     told = True
             stop.wait(AGAIN)
 

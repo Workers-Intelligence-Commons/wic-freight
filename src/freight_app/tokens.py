@@ -4,6 +4,7 @@ read at each request, so a token added or removed counts at once. No token
 and no part of one is ever printed.
 
     Tokens(path).caller(authorization)   the name of the caller an Authorization header names, None for no token known
+    add(path, name), remove(path, name)  a caller given a new token, returned once, or its token taken away
     TokensWrong                          a file the freight does not trust, or cannot read
 """
 
@@ -11,6 +12,7 @@ import hashlib
 import hmac
 import os
 import re
+import secrets
 import stat
 from pathlib import Path
 
@@ -56,3 +58,39 @@ class Tokens:
         given = hashlib.sha256(token.strip().encode("utf-8", "surrogateescape")).hexdigest()
         named = [name for name, known in self._read().items() if hmac.compare_digest(known, given)]
         return named[0] if named else None
+
+
+def add(path: str | Path, name: str) -> str:
+    """The new token of the caller name, whose SHA-256 alone the file at path keeps; the file is made when there is
+    none. TokensWrong for a name that is not one word, or that has a token."""
+    path = Path(path)
+    if not re.fullmatch(r"[^\s#]\S*", name):
+        raise TokensWrong("a caller's name is one word")
+    if not path.exists():
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+    if name in Tokens(path)._read():
+        raise TokensWrong(f"the caller {name} has a token already: take it away first (freight token --remove {name})")
+    token = secrets.token_urlsafe(32)
+    text = path.read_text(encoding="utf-8")
+    text += "" if not text or text.endswith("\n") else "\n"
+    _write(path, f"{text}{name} {hashlib.sha256(token.encode()).hexdigest()}\n")
+    return token
+
+
+def remove(path: str | Path, name: str):
+    """TokensWrong for a caller the file does not name."""
+    path = Path(path)
+    if name not in Tokens(path)._read():
+        raise TokensWrong(f"the tokens file {path} names no caller {name}")
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    _write(path, "".join(line for line in lines if line.split()[:1] != [name]))
+
+
+def _write(path: Path, text: str):
+    """The file at path replaced in one step: the service may read it at any moment."""
+    fresh = path.with_name(f"{path.name}.{secrets.token_hex(4)}")
+    with open(os.open(fresh, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(fresh, path)

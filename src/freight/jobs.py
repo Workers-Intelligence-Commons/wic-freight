@@ -20,20 +20,19 @@ cancelled. Each delivery key has at most one job queued or running
 (Busy otherwise).
 
 A running job cut short goes back to queued, in its place, and resumes:
-because the runner stopped, or because the depot, the dock or the disk did
-not let it go on (given_up, as many times as it takes, since the job is not
-the cause). A runner that was killed, not asked to stop, may have been so by
-the job: past RESTARTS of those in a row during which the job came no
-further (fruitless), it fails. A job is said to come further when its journal
-(freight.job.Journal) grew.
+because the runner stopped or its own process was killed, or because the
+depot, the dock or the disk did not let it go on (given_up, as many times as
+it takes, since the job is not the cause). A process that was killed, not
+asked to stop, may have been so by the job: past RESTARTS of those in a row
+during which the job came no further (fruitless), it fails. A job is said to
+come further when its journal (freight.job.Journal) grew.
 
 A job given up while the depot and the dock both answer is set aside for a
 time that doubles from ASIDE to LONGEST seconds until it comes further, so
 those behind it run meanwhile. `waiting` says what it waits for.
 
-A job that ended
-without a delivery is marked `leftover` until what it left was removed:
-its work folder, and its files on the dock (freight.runner).
+A job that ended without a delivery is marked `leftover` until what it left
+was removed: its work folder, and its files on the dock (freight.runner).
 
     Queue(home)
         add, answered                    a job queued; one done at once
@@ -56,7 +55,7 @@ from pathlib import Path
 
 from .requests import canonical, shown
 
-RESTARTS = 3  # kills of the runner in a row a running job lives through without coming further before it fails
+RESTARTS = 3  # kills in a row a running job lives through without coming further before it fails
 ASIDE, LONGEST = 2.0, 600.0  # seconds a job the services refuse is set aside, first and at most
 SAID = 16 << 10  # characters of a problem kept
 LISTED = 64 << 20  # bytes of the notes of ended jobs past which a listing ends
@@ -217,6 +216,11 @@ class Queue:
         self.home, self.most = Path(home), most
         with connected(self.home):
             pass
+        # one connection stays open, so that the files SQLite works with stay too: a disk that filled since has no
+        # room to make them again, and the queue could then not even be read
+        self._open = sqlite3.connect(self.home / "queue.sqlite", timeout=60, isolation_level=None,
+                                     check_same_thread=False)
+        self._open.execute("SELECT count(*) FROM jobs").fetchone()
 
     def work_folder(self, key: str) -> Path:
         return self.home / "work" / key
@@ -299,7 +303,8 @@ class Queue:
 
     def cancel(self, job: str) -> dict:
         """Cancel a queued or running job: its state now. NoJob for a job the queue does not hold; Ended for one that
-        ended or that writes its delivery note (delivering). The runner stops a running one, and removes what either left."""
+        ended or that writes its delivery note (delivering). The runner stops a running one, and removes what either
+        left."""
         with connected(self.home, write=True) as con:
             row = con.execute("SELECT state, delivering FROM jobs WHERE id = ?", (job,)).fetchone()
             if row is None:
@@ -353,8 +358,8 @@ class Queue:
         with connected(self.home, write=True) as con:
             ended = con.execute("UPDATE jobs SET state = ?, answer = ?, problem = ?, ended = ?, leftover = ? "
                                 "WHERE id = ? AND state = 'running'",
-                                (state, None if answer is None else json.dumps(answer), _plain(problem, self.home), time.time(),
-                                 state != "done", job)).rowcount
+                                (state, None if answer is None else json.dumps(answer), _plain(problem, self.home),
+                                 time.time(), state != "done", job)).rowcount
         self._forget()
         return bool(ended)
 
@@ -371,9 +376,10 @@ class Queue:
         with connected(self.home, write=True) as con:
             row = con.execute("SELECT waits, progress FROM jobs WHERE id = ?", (job,)).fetchone()
             waits = 0 if progress > row["progress"] else row["waits"]
-            con.execute("UPDATE jobs SET state = 'queued', given_up = given_up + 1, waits = ?, progress = ?, aside = ?, "
-                        "waiting = ? WHERE id = ? AND state = 'running'",
-                        (waits + 1, progress, time.time() + min(ASIDE * 2 ** min(waits, 30), LONGEST), _plain(why, self.home), job))
+            until = time.time() + min(ASIDE * 2 ** min(waits, 30), LONGEST)
+            con.execute("UPDATE jobs SET state = 'queued', given_up = given_up + 1, waits = ?, progress = ?, "
+                        "aside = ?, waiting = ? WHERE id = ? AND state = 'running'",
+                        (waits + 1, progress, until, _plain(why, self.home), job))
 
     def excuse(self, job: str):
         """The job was given up because a service answered nobody: it is set aside no longer."""
@@ -387,19 +393,19 @@ class Queue:
                         "waiting = 'the freight was stopped' WHERE id = ? AND state = 'running'", (progress, job))
 
     def take_up(self, progress):
-        """Queue again the job a kill of the runner cut short, or fail it past RESTARTS of those in a row during
-        which it came no further. progress(key): how far the job of that key came."""
+        """Queue again the job a kill of the runner or of its process cut short, or fail it past RESTARTS of those in
+        a row during which it came no further. progress(key): how far the job of that key came."""
         with connected(self.home, write=True) as con:
             for row in con.execute("SELECT id, key, progress, fruitless FROM jobs WHERE state = 'running'").fetchall():
                 now = progress(row["key"])
                 fruitless = 0 if now > row["progress"] else row["fruitless"] + 1
                 if fruitless > RESTARTS:
                     con.execute("UPDATE jobs SET state = 'failed', ended = ?, leftover = 1, problem = ? WHERE id = ?",
-                                (time.time(), f"the runner stopped {fruitless} times in a row while it ran, and it "
-                                              "came no further in between", row["id"]))
+                                (time.time(), f"its process stopped {fruitless} times in a row before it "
+                                              "answered, and it came no further in between", row["id"]))
                 else:
                     con.execute("UPDATE jobs SET state = 'queued', restarts = restarts + 1, fruitless = ?, "
-                                "progress = ?, waiting = 'the freight was cut short' WHERE id = ?",
+                                "progress = ?, waiting = 'its process was cut short' WHERE id = ?",
                                 (fruitless, now, row["id"]))
 
     def leftovers(self) -> list[tuple[str, str]]:

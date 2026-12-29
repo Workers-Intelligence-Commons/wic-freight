@@ -19,7 +19,7 @@ from importlib.resources import files
 
 HEADER = "Service-Version"
 VERSION = version("wic-freight")
-NUMBERS = re.compile(r"([0-9]+)\.([0-9]+)(\..*)?")
+NUMBERS = re.compile(r"([0-9]+)\.([0-9]+)\.[0-9]+([-+][0-9A-Za-z.+-]+)?")
 
 
 class WrongVersion(Exception):

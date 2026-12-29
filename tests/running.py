@@ -47,21 +47,22 @@ class Freight:
         self.lines: list[str] = []  # what the service printed
         self._printed = threading.Condition()
         self.tokens = folder / "tokens"
-        self.tokens.write_text(f"# who may ask for work\n\nwpt {hashlib.sha256(TOKEN.encode()).hexdigest()}\n")
+        self.tokens.write_text(f"# who may ask for work\n\nada {hashlib.sha256(TOKEN.encode()).hexdigest()}\n")
         self.tokens.chmod(0o600)
-        kept = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT", "HOME", "LANG", "XDG_RUNTIME_DIR",
-                                                         "DBUS_SESSION_BUS_ADDRESS") if name in os.environ}
+        passed = ("PATH", "SYSTEMROOT", "HOME", "LANG", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+        kept = {name: os.environ[name] for name in passed if name in os.environ}
         self.environ = {**kept, "FREIGHT_HOME": str(self.home), "FREIGHT_TOKENS": str(self.tokens),
                         "DEPOT": self.depot.url, "DOCK": self.dock.url, "DOCK_TOKEN": self.dock.TOKEN,
                         "FREIGHT_SANDBOX": sandbox}
         self.snapshot = None
-        self.inside: list[str] = []  # the command that runs the service's
+        self.inside: list[str] = []  # the command the service is run by
 
     # The service
 
     def command(self, *argv: str, **settings) -> subprocess.Popen:
         """The freight command started with those settings, in a folder without a settings file."""
-        return subprocess.Popen([*(self.inside if argv[0] == "serve" else ()), sys.executable, "-m", "freight_app", *argv], cwd=self.folder, text=True,
+        around = self.inside if argv[0] == "serve" else []
+        return subprocess.Popen([*around, sys.executable, "-m", "freight_app", *argv], cwd=self.folder, text=True,
                                 env={**self.environ, **settings}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
     def start(self, **settings):

@@ -18,8 +18,8 @@ info:
     description before it relies on the freight: below 1.0 the first two numbers are the same, from 1.0 on the first.
 
     A request says where its body ends by one `Content-Length`; one that says it any other way is `invalid`. It
-    arrives whole within 300 seconds. The freight answers a number of callers at once that its administrator sets, 256
-    by default: one more gets `unavailable`.
+    arrives whole within a time and among a number of callers that the freight's administrator sets, 300 seconds and
+    256 callers by default: a slower one is cut off, and one more gets `unavailable`.
 servers:
   - url: "{address}"
     description: the freight's address

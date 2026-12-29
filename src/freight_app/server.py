@@ -5,9 +5,9 @@ the routes do not name is `internal`, its trace printed.
 
 What a caller sends is not trusted. A request whose end two readers could
 see at two places (a proxy in front and this server) is refused and its
-connection closed. A request arrives whole within ARRIVING seconds, holds
-MOST_BODY bytes at most, and the bodies held at once BODIES; as many callers
-are answered at once as the settings say, and one more is told so.
+connection closed. A request holds MOST_BODY bytes at most and the bodies
+held at once BODIES. The settings say how long a request may take to arrive
+and how many callers are answered at once; one more is told so.
 
     serve(service, tokens, host, port)   the server, listening; serve_forever() answers
 """
@@ -40,7 +40,6 @@ from .tokens import Tokens
 MOST_BODY = 64 << 20  # bytes of a request: 8 MiB of code, escaped as JSON, and its settings
 BODIES = 2 * MOST_BODY  # bytes of the bodies held at once: each takes many times its size once read
 IDLE = 90.0  # seconds a connection may stay silent between two requests, or while an answer is sent
-ARRIVING = 300.0  # seconds a request has to arrive whole
 LEAVING = 5.0  # seconds a caller that still sends what was refused has to read why
 KEY = re.compile(r"[0-9a-f]{64}")
 HEAD = re.compile(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+:[^\x00\r\n]*\r?\n")  # one header, on one line
@@ -122,6 +121,13 @@ def _no_constant(name: str):
     raise ValueError(f"{name} is no JSON")
 
 
+def _number(said: str) -> float:
+    found = float(said)
+    if found in (float("inf"), float("-inf")):  # JSON has none, so it could not be written back
+        raise ValueError(f"a number too large: {said[:40]}")
+    return found
+
+
 class Bodies:
     """The room for the bodies held at once."""
 
@@ -144,10 +150,10 @@ class Bodies:
 
 
 class Arriving(io.RawIOBase):
-    """What a caller sends. A request must have come whole ARRIVING seconds after its first byte: TimeoutError."""
+    """What a caller sends. A request must have come whole so many seconds after its first byte: TimeoutError."""
 
-    def __init__(self, line: socket.socket):
-        self.line, self.until = line, None
+    def __init__(self, line: socket.socket, seconds: float):
+        self.line, self.seconds, self.until = line, seconds, None
 
     def readable(self) -> bool:
         return True
@@ -162,7 +168,7 @@ class Arriving(io.RawIOBase):
         finally:
             self.line.settimeout(IDLE)
         if self.until is None:
-            self.until = time.monotonic() + ARRIVING
+            self.until = time.monotonic() + self.seconds
         return found
 
 
@@ -186,7 +192,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()
-        self.arriving = Arriving(self.connection)
+        self.arriving = Arriving(self.connection, self.server.service.settings.arriving)
         self.rfile = io.BufferedReader(self.arriving)
 
     def log_message(self, *_):
@@ -271,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ConnectionError("the caller left before its request was whole")
         self._unread = 0
         try:
-            return json.loads(data, parse_constant=_no_constant)
+            return json.loads(data, parse_constant=_no_constant, parse_float=_number)
         except (ValueError, RecursionError) as error:
             raise Invalid(f"the body is no JSON: {error}") from None
 

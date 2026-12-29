@@ -198,6 +198,12 @@ class StandInDepot(StandIn):
             "summary": {"kinds": {"text": {"texts": len(held)}}}, "held": held})
         return self.snapshots[-1]
 
+    def held(self, snapshot: dict, *texts: str) -> dict:
+        """A snapshot made elsewhere, by its {name, change, digest}, of those texts."""
+        made = self.snapshot()
+        made.update(name=snapshot["name"], at_change=snapshot["change"], digest=snapshot["digest"], held=list(texts))
+        return made
+
     def erase(self, text: str) -> str:
         self.texts[text] = self.texts[text][5:]
         self.erased.append({"id": f"{self.name}-e{len(self.erased) + 1}", "change": 100 + len(self.erased),

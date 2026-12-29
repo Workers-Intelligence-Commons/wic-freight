@@ -14,7 +14,13 @@ freight = "freight_app:entry"
 
 [dependency-groups]
 # jsonschema and pyyaml: the tests check every request and answer against the OpenAPI descriptions
-dev = ["jsonschema>=4.26", "pytest>=8", "pytest-xdist>=3.8", "pyyaml>=6.0"]
+dev = [
+    "hypothesis>=6.150",
+    "jsonschema>=4.26",
+    "pytest>=8",
+    "pytest-xdist>=3.8",
+    "pyyaml>=6.0",
+]
 
 [tool.uv.build-backend]
 module-name = ["freight", "freight_app"]

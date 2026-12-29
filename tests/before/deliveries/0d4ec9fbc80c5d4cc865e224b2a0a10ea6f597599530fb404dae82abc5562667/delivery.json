@@ -1,0 +1,98 @@
+{
+ "check": "b3f9802947aa0a757766497c5e9a3b69ba0d1c49e6768df51f6c1e09b725cd83",
+ "code": {
+  "bytes": 3204,
+  "key": "deliveries/0d4ec9fbc80c5d4cc865e224b2a0a10ea6f597599530fb404dae82abc5562667/code.json",
+  "sha256": "de7925622dd57de03f3186b2e56c5e64f2e09225143c8ed2cfd336467c2e302c"
+ },
+ "depot": "temoin",
+ "erasures": [],
+ "files": [
+  {
+   "bytes": 12,
+   "key": "deliveries/0d4ec9fbc80c5d4cc865e224b2a0a10ea6f597599530fb404dae82abc5562667/files/summary.json",
+   "path": "summary.json",
+   "sha256": "26c5f64934d9ee160c617d0dfb2b92b85d8f993496c9fb27fada4346a784a11f"
+  },
+  {
+   "bytes": 929,
+   "key": "deliveries/0d4ec9fbc80c5d4cc865e224b2a0a10ea6f597599530fb404dae82abc5562667/files/texts.txt",
+   "path": "texts.txt",
+   "sha256": "64a1f24c84a27ccbbf2ff7da20b3620be312e68170ec3c28012692edefd01600"
+  }
+ ],
+ "format": 2,
+ "id": "ec58aa19ebc5c856f114cd52b17ccedac8a058470f95a726369995b40906904d",
+ "inputs": {
+  "first": "d211994b0842e8a589f969634506dc113150469b85872298707f9f834670b093"
+ },
+ "key": "0d4ec9fbc80c5d4cc865e224b2a0a10ea6f597599530fb404dae82abc5562667",
+ "made_at": "2026-12-28T15:34:52.854969+00:00",
+ "origin": {
+  "repository_commit": null,
+  "repository_dirty": null
+ },
+ "reads": {
+  "bytes": 245,
+  "credited": 40,
+  "key": "deliveries/0d4ec9fbc80c5d4cc865e224b2a0a10ea6f597599530fb404dae82abc5562667/reads",
+  "revisions": 41,
+  "sha256": "e8abe0095ed9357f24c0ae03b7a21a761046c9c011736ae6caab26a27698bc0b"
+ },
+ "request": {
+  "code": {
+   "entry": "walk:main",
+   "sha256": "2ee9eff68bf13eee5edf8a48d45cf7b2fbf1ec60930c44af5b20ea17060b659a"
+  },
+  "depot": "temoin",
+  "inputs": {
+   "first": "d211994b0842e8a589f969634506dc113150469b85872298707f9f834670b093"
+  },
+  "settings": {
+   "read": 3
+  },
+  "snapshot": {
+   "change": 4,
+   "digest": "68dcda9902e539ebe7d6e52c9d64aba6a97b4e80d3c9dcab62bd570a0145ec72",
+   "name": "2026-12-28T15-34-51Z",
+   "owner": null
+  }
+ },
+ "result": {
+  "blob": "0001",
+  "count": 3,
+  "inputs": {
+   "first/summary.json": [
+    13,
+    "\"t"
+   ],
+   "first/texts.txt": [
+    19755,
+    "to"
+   ]
+  },
+  "licenses": [
+   [
+    "MIT"
+   ]
+  ],
+  "missing": null,
+  "summary": [
+   "kinds",
+   "licenses",
+   "owners",
+   "plain_tagsets",
+   "tags",
+   "version"
+  ],
+  "texts": 3,
+  "threads": 9
+ },
+ "snapshot": {
+  "change": 4,
+  "digest": "68dcda9902e539ebe7d6e52c9d64aba6a97b4e80d3c9dcab62bd570a0145ec72",
+  "id": "temoin-1",
+  "name": "2026-12-28T15-34-51Z",
+  "owner": "temoin"
+ }
+}
