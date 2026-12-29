@@ -284,7 +284,8 @@ def test_a_log_without_end_is_cut_and_the_job_goes_on(freight):
         os.write(2, b"b" * 1_000_000 + b"\\n")
         done(n=1)
     ''')))
-    assert note["result"] == {"n": 1} and "the rest is left out" in freight.said
+    assert note["result"] == {"n": 1}
+    freight.wait_said("the rest is left out")
     assert len(freight.said) < 80 * MIB
 
 
@@ -305,5 +306,5 @@ def test_a_queue_holds_so_many_jobs_and_says_when_it_is_full(stopped):
 
 def test_the_service_says_at_its_start_what_it_cannot_hold(stopped):
     freight = stopped.start(FREIGHT_SANDBOX="none")
-    assert "WARNING no sandbox (FREIGHT_SANDBOX=none)" in freight.said
+    freight.wait_said("WARNING no sandbox (FREIGHT_SANDBOX=none)")
     assert json.loads(freight.dock.files[freight.deliver(freight.request())["code"]["key"]])

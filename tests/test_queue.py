@@ -222,7 +222,7 @@ def test_one_service_runs_the_queue_of_a_home_and_another_waits_for_its_turn(fre
         held = freight.depot.hold("findCredits")
         job = freight.ask("POST", "/v1/jobs", freight.request())["id"]
         assert held.reached.wait(LONGEST)
-        assert "waits for its turn" in freight.said
+        freight.wait_said("waits for its turn")
         first.kill()
         first.wait(LONGEST)
         held.release.set()

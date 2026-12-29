@@ -12,6 +12,28 @@ info:
     asks for many things in one request, since each request costs a round trip.
 
     The depot compresses an answer with zstd when the request's `Accept-Encoding` allows it.
+
+    The version above is the service's. Below 1.0, a caller made for one version is served by any other whose first
+    two numbers are the same. `GET /v1/health` gives it.
+
+    What a request may ask is bounded. Where a deployment may set a limit, the name of its setting follows.
+
+    - An answer begins within 90 seconds (`DEPOT_REQUEST_SECONDS`), else it is a problem `timeout`. Once begun, it
+      goes on as long as its caller reads 64 KiB of content a second on average, whatever its length.
+    - A body holds at most 16 MiB (`DEPOT_REQUEST_BYTES`) and 1,000,000 JSON values, else it is a problem
+      `too_large`. It is sent as `application/json` with its `Content-Length`, whole within 60 seconds and one more
+      for each 16 KiB, else the connection is closed.
+    - The memory of the processes that answer is bounded (`DEPOT_WORKER_BYTES`, `DEPOT_LISTING_BYTES`): a request
+      past it is a problem `too_large`.
+    - Past 256 requests at once, or 512 connections (`DEPOT_CONNECTIONS`), one more is a problem `unavailable`.
+    - A connection is closed after 75 seconds without a whole request.
+
+    The work of a request stops when its caller closes the connection, or its side of it. Making a snapshot's listing
+    for the first time may take longer than a request: it goes on for 60 seconds after its last caller, who asks again
+    after a `timeout`.
+
+    The depot answers to `localhost`, the loopback addresses, its public address (`DEPOT_URL`) and the names its
+    maintainer lists (`DEPOT_HOSTS`): a request whose `Host` is another name is a problem `misdirected`.
 servers:
   - url: "{address}"
     description: the depot's public address
@@ -33,9 +55,9 @@ paths:
           description: The depot answers
           headers:
             Service-Version:
-              description: The version of the service, the one `info.version` gives here
+              description: The version of the service that answers, `info.version` of its own description
               required: true
-              schema: {type: string}
+              schema: {type: string, examples: [0.1.0]}
         default: {$ref: "#/components/responses/Problem"}
   /v1/about:
     get:
@@ -273,7 +295,11 @@ paths:
                     properties:
                       id: {$ref: "#/components/schemas/TextId"}
                       revision: {type: integer, minimum: 1}
-                      selectors: {type: array, items: {$ref: "#/components/schemas/Selector"}}
+                      selectors:
+                        description: The passages looked for, at most 65,536 in all the texts of a request together
+                        type: array
+                        maxItems: 65536
+                        items: {$ref: "#/components/schemas/Selector"}
                       pieced: {type: boolean, default: false, description: Whether to name the pieces a passage lies in}
       responses:
         "200":
@@ -413,7 +439,9 @@ components:
     Problem:
       description: |
         The request was not met. The status goes with the code: `invalid` 400, `not_found` 404, `refused` 422,
-        `internal` 500, `unavailable` 503.
+        `internal` 500, `unavailable` 503, `too_large` 413, `unsupported_media_type` 415, `misdirected` 421,
+        `timeout` 504. After `unavailable` and `timeout` the same request may be met later. After `too_large` it is
+        split.
       content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
   schemas:
     Problem:
@@ -424,7 +452,16 @@ components:
         code:
           type: string
           description: What a program tells failures apart by
-          enum: [invalid, not_found, refused, internal, unavailable]
+          enum:
+            - invalid
+            - not_found
+            - refused
+            - internal
+            - unavailable
+            - too_large
+            - unsupported_media_type
+            - misdirected
+            - timeout
         detail: {type: string, description: What a person reads}
     TextId: {type: string, description: "The name of the depot that numbers the text, a hyphen and its number", examples: [gutenberg-12]}
     About:

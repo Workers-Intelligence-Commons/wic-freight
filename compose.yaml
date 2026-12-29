@@ -1,5 +1,5 @@
 # The freight alone (README.md, "With Docker"). The depot and the dock are addresses in .env.
-name: freight
+name: wic-freight
 
 services:
   freight:

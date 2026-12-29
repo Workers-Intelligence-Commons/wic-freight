@@ -20,7 +20,7 @@ class FindMatchesBodyAskedItem:
     Attributes:
         id (str): The name of the depot that numbers the text, a hyphen and its number
         revision (int):
-        selectors (list[Selector]):
+        selectors (list[Selector]): The passages looked for, at most 65,536 in all the texts of a request together
         pieced (bool | Unset): Whether to name the pieces a passage lies in Default: False.
     """
 

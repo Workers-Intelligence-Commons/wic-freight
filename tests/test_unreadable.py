@@ -72,7 +72,7 @@ def test_one_that_cannot_be_read_holds_nothing_back_and_gets_what_it_missed(frei
     others = sorted([three[0]["key"], three[2]["key"]])
     assert (found["erasures"], sorted(found["reached"]), found["unreadable"]) == ([first], others, [lost])
     assert not has_files(freight, three[0]) and not has_files(freight, three[2]) and has_files(freight, three[1])
-    assert f"the delivery {lost} may hold texts erased since" in freight.said
+    freight.wait_said(f"the delivery {lost} may hold texts erased since")
     freight.depot.snapshot()
     freight.deliver({**freight.request(read=1, n=9), "snapshot": {"name": "s2"}})  # a new job runs
     second = freight.depot.erase(freight.texts[3])
