@@ -203,7 +203,7 @@ def _run_job(settings: Settings, job: str):
     state = queue.state(job)
     key, work = state["key"], queue.work_folder(state["key"])
     retry = min(settings.retry, BRIEF) if queue.fruitless(job) else settings.retry
-    depot = Depot(settings.depot, retry, folder=queue.home)
+    depot = Depot(settings.depot, retry, disk=disk.Disk(queue.home, settings.most.spare))
     dock = Dock(settings.dock, settings.dock_token, retry)
 
     def give_up(why: Exception):

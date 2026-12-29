@@ -1,8 +1,9 @@
 """The room left on the disk of the freight's home. A part of it stays free
 (FREIGHT_SPARE_BYTES), so that the queue can always be written, whatever a
-job writes there.
+job writes there: each of its writes asks for its room first.
 
     Disk(folder, spare)
+        free()         the bytes free
         need(size)     Full unless size bytes can be written and the spare part stay free
     Full               no room: nothing was written, and a job may go on once there is some
     is_full(error)     whether an error of the system says the same
@@ -24,8 +25,11 @@ class Disk:
     def __init__(self, folder: Path, spare: int):
         self.folder, self.spare = folder, spare
 
+    def free(self) -> int:
+        return shutil.disk_usage(self.folder).free
+
     def need(self, size: int):
-        free = shutil.disk_usage(self.folder).free
+        free = self.free()
         if free - size < self.spare:
             raise Full(f"the freight's disk has {free:,} bytes free, too few to write {size:,} and keep {self.spare:,} "
                        "spare (FREIGHT_SPARE_BYTES)")

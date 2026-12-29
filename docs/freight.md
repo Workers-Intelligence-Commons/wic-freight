@@ -74,7 +74,7 @@ What the service has a default for:
 | `FREIGHT_CONNECTIONS` | the callers answered at once; 256 by default |
 | `FREIGHT_REQUEST_SECONDS` | the seconds a request has to arrive whole; 300 by default |
 | `FREIGHT_QUEUED` | the jobs that may wait at once; 10,000 by default |
-| `FREIGHT_SPARE_BYTES` | the bytes a job leaves free on the disk of `FREIGHT_HOME`; 1 GiB by default |
+| `FREIGHT_SPARE_BYTES` | the bytes left free on the disk of `FREIGHT_HOME`, whatever a job, an answer of the depot or the dock, or a package takes there; 1 GiB by default |
 
 [The limits](#the-limits) gives the settings that bound a job.
 
@@ -430,7 +430,8 @@ These have no setting:
 | `/tmp` | 256 MiB |
 | one file written in the sandbox | 64 GiB |
 | the files one process holds open | 4,096 |
-| the job's log | 64 MiB, the rest left out |
+| the job's log | 64 MiB as written in the freight's own, the time and the level of each line included; the rest is left out |
+| the answers a program leaves unread | 64 GiB, and never the room `FREIGHT_SPARE_BYTES` keeps |
 
 What holds the memory depends on the machine:
 

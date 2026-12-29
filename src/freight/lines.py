@@ -1,13 +1,18 @@
 """The lines the freight prints for the people who run it: each with its UTC
 time and its level.
 
-    say(text, level)   print text: to standard output, or to standard error for a WARNING or an ERROR
+    written(text, level)   the bytes say writes for a line
+    say(text, level)       print text: to standard output, or to standard error for a WARNING or an ERROR
 """
 
 import sys
 from datetime import UTC, datetime
 
 INFO, WARNING, ERROR = "INFO", "WARNING", "ERROR"
+
+
+def written(line: str, level: str) -> int:
+    return len("0000-00-00 00:00:00 ") + len(level) + 1 + len(line.encode("utf-8", "backslashreplace")) + 1
 
 
 def say(text, level: str = INFO):

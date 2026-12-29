@@ -5,13 +5,14 @@ bytes names their length in `bytes`, a whole number, and exactly that many
 bytes follow the line. A line holds MOST_LINE bytes at most and a message
 carries MOST_CONTENT, so no program fills the freight's memory.
 
-    read(stream, folder)       the next message and its bytes, None at the stream's end
+    read(stream, disk)         the next message and its bytes, None at the stream's end
     written(message, content)  the pieces of one message, with its bytes when given
 """
 
 import json
 from collections.abc import Iterator
 
+from .disk import Disk
 from .remote import PIECE, Spooled, pieces
 
 MOST_LINE = 16 << 20  # bytes of the line of one message
@@ -23,8 +24,8 @@ class BadMessage(Exception):
     """A line that is no message, bytes cut short, or more of either than a message holds."""
 
 
-def read(stream, folder=None) -> tuple[dict, Spooled | None] | None:
-    """(message, its bytes or None) read from stream, bytes past KEPT in a file of folder; None at the stream's
+def read(stream, disk: Disk | None = None) -> tuple[dict, Spooled | None] | None:
+    """(message, its bytes or None) read from stream, bytes past KEPT in a file of the disk; None at the stream's
     end. BadMessage for a line that is no JSON object with a type, a `bytes` that is no length, or bytes shorter
     than it says."""
     line = stream.readline(MOST_LINE + 1)
@@ -46,7 +47,7 @@ def read(stream, folder=None) -> tuple[dict, Spooled | None] | None:
     if size > MOST_CONTENT:
         raise BadMessage(f"a message of more than {MOST_CONTENT:,} bytes, which a file is written in pieces for: "
                          f"{line[:200]!r}")
-    content = Spooled(folder, KEPT)
+    content = Spooled(disk, KEPT)
     while content.size < size:
         piece = stream.read(min(PIECE, size - content.size))
         if not piece:

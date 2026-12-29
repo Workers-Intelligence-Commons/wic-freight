@@ -79,7 +79,7 @@ from . import packages as installed
 from . import readers as readers_of
 from . import sandbox as sandboxes
 from .depot import Depot
-from .disk import Disk
+from .disk import Disk, Full
 from .dock import Dock, WrongFile
 from .lines import say
 from .program import Program, ProgramFailed
@@ -179,9 +179,9 @@ class Store:
     """The job's store: values kept under names, in a file of the work folder, made empty when a run starts. Bytes
     are written and read in pieces, never whole in memory."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, disk: Disk | None = None):
         path.unlink(missing_ok=True)
-        self.folder = path.parent
+        self.disk = disk
         self.con = sqlite3.connect(path, isolation_level=None)
         self.con.execute("PRAGMA journal_mode = OFF")
         self.con.execute("PRAGMA synchronous = OFF")
@@ -206,7 +206,7 @@ class Store:
         number, value, size = row
         if size is None:
             return json.loads(value), None
-        found = Spooled(self.folder)
+        found = Spooled(self.disk)
         if size:
             with self.con.blobopen("store", "data", number, readonly=True) as held:
                 while piece := held.read(PIECE):
@@ -327,8 +327,8 @@ class Job:
         self.files, self.open, self.joined = {}, {}, set()
         self.folders, self.wrote = set(), 0  # the folders of its files; the bytes it wrote
         self.disk = Disk(self.work, self.most.spare)
-        self.disk.need(0)
-        self.journal, self.store = Journal(self.work / "journal"), Store(self.work / "store.sqlite")
+        self.disk.need(sum(len(one) for one in self.request["code"]["files"].values()))
+        self.journal, self.store = Journal(self.work / "journal"), Store(self.work / "store.sqlite", self.disk)
         self.readers = readers_of.Readers(self.depot, self.reading or readers_of.count(threads()))
         try:
             code_folder = self.work / "code"
@@ -338,7 +338,7 @@ class Job:
             packages = installed.install(self.dock, packages, self.work, self.most.unpacked,
                                          self.disk) if packages else None
             with Program(code_folder, self.request["code"]["entry"], self.box, packages, self.say,
-                         self.work, self.most.seconds) as program:
+                         self.disk, self.most.seconds) as program:
                 self.program = program
                 return self._talk()
         finally:
@@ -414,6 +414,8 @@ class Job:
 
     def _step(self, message: dict, content: Spooled | None, answer: dict, data: bytes | Spooled | None):
         """Count a message and its answer in the journal, and send the answer."""
+        if not self.journal.replaying:
+            self.disk.need(Journal.RECORD)
         self.journal.step(_hash(message, content), _hash(answer, data))
         self.program.send(answer, data)
 
@@ -436,7 +438,7 @@ class Job:
         ProgramFailed for a read refused, by the freight or by the depot."""
         try:
             fetched = ahead.read.result()
-        except (ProgramFailed, Unavailable):
+        except (ProgramFailed, Unavailable, Full):
             raise
         except Exception as error:  # noqa: BLE001 a read the depot refuses fails the job, with the depot's reason
             raise ProgramFailed(f"the depot call {ahead.message['call']} failed: {type(error).__name__}: {error}") \
@@ -447,7 +449,7 @@ class Job:
     def _depot(self, message: dict, _content):
         try:
             answer, data = self.reader.answer(message["call"], message.get("args") or {})
-        except (Refusal, KeyError, TypeError, ValueError, Unavailable):
+        except (Refusal, KeyError, TypeError, ValueError, Unavailable, Full):
             raise
         except Exception as error:  # noqa: BLE001 a read the depot refuses fails the job, with the depot's reason
             raise ProgramFailed(f"the depot call {message.get('call')} failed: {type(error).__name__}: {error}") \
@@ -470,7 +472,7 @@ class Job:
                 self.joined.add(name)
             if not local.exists():
                 self.disk.need(size)
-                self.dock.fetch_into(files[path]["key"], files[path]["sha256"], local)
+                self.dock.fetch_into(files[path]["key"], files[path]["sha256"], local, self.disk)
         except (BadLog, WrongFile, Problem) as error:
             raise ProgramFailed(f"the input {name}, the delivery {note['key']}, cannot be read on the dock: "
                                 f"{error}") from None
@@ -478,7 +480,7 @@ class Job:
         if not all(isinstance(one, int) and not isinstance(one, bool) for one in (start, end)) \
                 or not 0 <= start <= end <= size:
             raise ValueError(f"a span of the input {name}'s {path} ({size:,} bytes) is [start, end]: {span!r}")
-        found = Spooled(self.work)
+        found = Spooled(self.disk)
         with open(local, "rb") as held:
             held.seek(start)
             while piece := held.read(min(PIECE, end - start - found.size)):

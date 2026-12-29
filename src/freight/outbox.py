@@ -1,8 +1,10 @@
 """The answers a program was sent and has not read yet. A program may ask
 as much as it wants before it reads, so they wait in memory up to KEPT
-bytes, past it in a file, and past MOST the program has failed.
+bytes, past it in a file, and past MOST the program has failed. So has one
+whose answers would take the room of the disk that must stay free: started
+again, it would do the same. Full when others took it.
 
-    Outbox(folder)
+    Outbox(disk)
         put(message, content)   an answer to send, its bytes closed; Unread past MOST
         end()                   nothing more comes
         chunks()                the bytes to send, as they come, until end; None each time nothing waits
@@ -13,6 +15,7 @@ import threading
 from collections import deque
 from collections.abc import Iterator
 
+from .disk import Disk, Full
 from .messages import written
 from .remote import PIECE, Spooled
 
@@ -26,8 +29,8 @@ class Unread(Exception):
 
 
 class Outbox:
-    def __init__(self, folder=None):
-        self._folder, self._some = folder, threading.Condition()
+    def __init__(self, disk: Disk | None = None):
+        self._disk, self._some = disk, threading.Condition()
         self._waiting = deque()  # bytes, or [start, end] in the file
         self._kept = self._unread = 0
         self._file, self._end, self._ended = None, 0, False
@@ -51,8 +54,16 @@ class Outbox:
             self._some.notify()
 
     def _spill(self, chunk: bytes):
+        if self._disk is not None:
+            try:
+                self._disk.need(len(chunk))
+            except Full:
+                if self._disk.free() + self._end < self._disk.spare:
+                    raise
+                raise Unread(f"it leaves {self._unread:,} bytes of answers unread, and the freight's disk has no room "
+                             "for more (FREIGHT_SPARE_BYTES)") from None
         if self._file is None:
-            self._file = tempfile.TemporaryFile(dir=self._folder)
+            self._file = tempfile.TemporaryFile(dir=self._disk and self._disk.folder)
         self._file.seek(self._end)
         self._file.write(chunk)
         start, self._end = self._end, self._end + len(chunk)

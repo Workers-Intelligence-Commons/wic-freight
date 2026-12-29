@@ -19,6 +19,7 @@ from itertools import batched
 
 import httpx2
 
+from .disk import Disk
 from .peers.depot_client import Client
 from .peers.depot_client import models
 from .peers.depot_client.api.depot import get_about, get_health
@@ -58,10 +59,11 @@ def place(entry: dict) -> list:
 
 
 class Depot:
-    """The depot at that address. folder: where an answer too long for memory is kept while it is used."""
+    """The depot at that address. disk: where an answer too long for memory is kept while it is used."""
 
-    def __init__(self, address: str, patience: float = 0, timeout: httpx2.Timeout = PATIENT, folder=None):
-        self.address, self.folder = address, folder
+    def __init__(self, address: str, patience: float = 0, timeout: httpx2.Timeout = PATIENT,
+                 disk: Disk | None = None):
+        self.address, self.disk = address, disk
         self.remote = Remote("depot", Client(base_url=address, timeout=timeout), get_health._get_kwargs, patience)
 
     def close(self):
@@ -122,7 +124,7 @@ class Depot:
 
     def _whole(self, answer: httpx2.Response) -> Spooled:
         whole(answer)
-        found = Spooled(self.folder)
+        found = Spooled(self.disk)
         for piece in answer.iter_bytes(PIECE):
             found.write(piece)
         return found
@@ -130,7 +132,7 @@ class Depot:
     def contents(self, asked: Sequence[Sequence]) -> tuple[list[int], Spooled]:
         """The contents of [id, revision, piece (None for a whole text)] each, in order."""
         if not asked:
-            return [], Spooled(self.folder)
+            return [], Spooled(self.disk)
         body = models.ReadContentsBody.from_dict(
             {"asked": [{"id": text, "revision": revision, "piece": piece} for text, revision, piece in asked]})
         return self.remote.call(lambda: read_contents._get_kwargs(body=body),
@@ -139,7 +141,7 @@ class Depot:
     def _framed(self, answer: httpx2.Response, count: int) -> tuple[list[int], Spooled]:
         """The contents of an answer that gives each as a line of its length, then its bytes. Cut unless it holds
         exactly count of them."""
-        sizes, found, head, left = [], Spooled(self.folder), b"", 0
+        sizes, found, head, left = [], Spooled(self.disk), b"", 0
         for piece in answer.iter_bytes(PIECE):
             at = 0
             while at < len(piece):

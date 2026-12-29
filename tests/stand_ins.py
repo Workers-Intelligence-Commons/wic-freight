@@ -10,6 +10,7 @@ A stand-in also fails as a far service does:
                word), "busy" (`unavailable`, 503) or "proxy" (a proxy's 502, which is no problem of the description)
     version    the version it says with its health
     cut        how many of its next answers of that operation end halfway: {operationId: count}
+    endless    the operations whose next answer ends halfway without having said how long it is: [operationId]
     raw        {operationId: (status, content type, bytes)} answered as they are, whatever the description says
     hold(id)   the next request of that operation waits: a Hold, whose `reached` is set once it came, until `release`
 
@@ -53,14 +54,18 @@ class StandIn:
     def __init__(self, description: Path):
         self.description = Description(description)
         self.faults, self.asked, self.silent = [], [], None  # asked: (operationId, the parameters), as they came
-        self.cut, self._holds, self.raw = Counter(), {}, {}
+        self.cut, self._holds, self.raw, self.endless = Counter(), {}, {}, []
         self.version = self.description.document["info"]["version"]  # what it says of itself; None: nothing
+        self.closed = False
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), type("Handler", (_Handler,), {"stand_in": self}))
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     def close(self):
+        if self.closed:
+            return
+        self.closed = True
         for one in self._holds.values():
             one.release.set()
         self.server.shutdown()
@@ -163,9 +168,12 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Encoding", "zstd")
         if kind is not None:
             self.send_header("Content-Type", kind)
-        if status != 204:
+        if status != 204 and operation not in self.stand_in.endless:
             self.send_header("Content-Length", str(len(data) if length is None else length))
         self.end_headers()
+        if operation in self.stand_in.endless and status < 300:  # closed halfway, and nothing said how much would come
+            self.stand_in.endless.remove(operation)
+            data, self.close_connection = data[:len(data) // 2], True
         if self.stand_in.cut[operation] > 0 and status < 300:
             self.stand_in.cut[operation] -= 1
             data, self.close_connection = data[:len(data) // 2], True

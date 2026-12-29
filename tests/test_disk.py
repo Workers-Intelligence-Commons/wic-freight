@@ -1,15 +1,18 @@
 """A disk that fills: the service keeps answering, the job waits with a reason, and goes on once there is room. The
 service runs with its home on a disk of a few megabytes, in memory, that only it sees."""
 
+import io
 import os
 import shutil
 import subprocess
+import time
+import zipfile
 from pathlib import Path
 
 import pytest
 
 from hostile import program
-from running import LONGEST, Refusal
+from running import LONGEST, OPEN, Refusal
 from test_restarts import wait_for
 
 SMALL = 'mount -t tmpfs -o size=24m,mode=700 freight "$0" && exec "$@"'
@@ -104,3 +107,54 @@ def test_a_service_whose_disk_is_full_still_stops_cleanly(small):
     fill(freight, 0)
     assert freight.stop() == 0
     held.release.set()
+
+
+def test_what_a_program_leaves_unread_never_takes_the_spare_part(small):
+    """The answers wait on the disk past 64 MiB: a program that asks and never reads fails, and is not started again."""
+    freight = small.start(FREIGHT_SPARE_BYTES=str(12 << 20))
+    walk = program("""
+        ask({"type": "put", "name": "a"}, bytes(4 << 20))
+        for _ in range(40):
+            say({"type": "get", "name": "a"})
+        import time
+        time.sleep(600)
+    """)
+    job = freight.ask("POST", "/v1/jobs", freight.request(walk=walk))["id"]
+    least, until = 24 << 20, time.monotonic() + LONGEST
+    while (found := freight.ask("GET", f"/v1/jobs/{job}"))["state"] in OPEN:
+        assert time.monotonic() < until, freight.said
+        least = min(least, shutil.disk_usage(seen(freight)).free)
+    assert found["state"] == "failed" and "unread" in found["problem"] and found["restarts"] == 0
+    assert least >= 11 << 20  # what the queue itself writes
+    freight.deliver(freight.request(read=1))
+
+
+@pytest.mark.parametrize("what", ["a content", "a wheel", "an unpacked wheel"])
+def test_what_comes_from_a_service_never_takes_the_spare_part(small, what):
+    freight = small
+    settings, packages = {"read": 1}, None
+    if what == "a content":
+        (text,) = freight.depot.add("a" * (45 << 20))
+        freight.snapshot = freight.depot.snapshot()
+        walk = program("""
+            ask({"type": "depot", "call": "content", "args": {"text": settings["text"], "revision": 1}})
+            done()
+        """)
+        settings = {"text": text}
+    else:
+        size = 18 << 20
+        data = os.urandom(size) if what == "a wheel" else bytes(size)
+        made = io.BytesIO()
+        with zipfile.ZipFile(made, "w", zipfile.ZIP_DEFLATED) as held:
+            held.writestr("a-1.dist-info/WHEEL", "Wheel-Version: 1.0")
+            held.writestr("a.bin", data)
+        packages, walk = [freight.dock.put("wheels/a.whl", made.getvalue())], program("done()")
+    freight.start(FREIGHT_SPARE_BYTES=str(12 << 20))
+    job = freight.ask("POST", "/v1/jobs", freight.request(walk=walk, packages=packages, **settings))["id"]
+    least = 24 << 20
+    until = time.monotonic() + LONGEST
+    while f"job {job} waits" not in freight.said:
+        assert time.monotonic() < until, freight.said
+        least = min(least, shutil.disk_usage(seen(freight)).free)
+        assert freight.ask("GET", f"/v1/jobs/{job}")["state"] in OPEN
+    assert "FREIGHT_SPARE_BYTES" in freight.said and least >= 11 << 20

@@ -65,7 +65,7 @@ def install(dock: Dock, packages: list[dict], work: Path, most: int, disk: Disk)
     folder.mkdir(parents=True)
     for one in packages:
         try:
-            dock.fetch_into(one["key"], one["sha256"], fetched)
+            dock.fetch_into(one["key"], one["sha256"], fetched, disk)
         except WrongFile as error:
             raise Refused(f"the package {one['key']}: {error}") from None
         except Problem as error:

@@ -23,7 +23,7 @@ WrongVersion for one this freight was not written for.
         json(request, made)          the JSON of the answer, or what made takes of it
         health()                     nothing once the service answers with a version that suits
         close()                      end the waits: a call that would be made again raises Unavailable
-    Spooled(folder, most)            bytes gathered in memory, past most in a file
+    Spooled(disk, most)              bytes gathered in memory, past most in a file, in the room of the disk
     pieces(content)                  the bytes of a content, piece after piece
     whole(answer)                    Cut for an answer that does not say where it ends
 """
@@ -37,6 +37,7 @@ from collections.abc import Callable, Iterator
 import httpx2
 
 from . import versions
+from .disk import Disk
 from .lines import WARNING, say
 
 FIRST, LONGEST = 0.1, 10.0  # seconds before the second try, and at most between two
@@ -70,14 +71,16 @@ class Cut(Exception):
 
 
 class Spooled:
-    """Bytes written once, then read by pieces: in memory up to most, else in a file of folder without a
-    name, which goes with it."""
+    """Bytes written once, then read by pieces: in memory up to most, else in a file without a name of the disk's
+    folder, which goes with it. disk: None where nothing long is expected."""
 
-    def __init__(self, folder=None, most: int = IN_MEMORY):
-        self.size = 0
-        self._file = tempfile.SpooledTemporaryFile(max_size=most, dir=folder)
+    def __init__(self, disk: Disk | None = None, most: int = IN_MEMORY):
+        self.size, self._disk, self._most = 0, disk, most
+        self._file = tempfile.SpooledTemporaryFile(max_size=most, dir=disk and disk.folder)
 
     def write(self, piece: bytes):
+        if self._disk is not None and self.size + len(piece) > self._most:
+            self._disk.need(len(piece) + (self.size if self.size <= self._most else 0))
         self._file.write(piece)
         self.size += len(piece)
 

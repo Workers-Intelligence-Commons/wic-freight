@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx2
+import pytest
 
 from described import Description
 from programs import WALK, code
@@ -25,6 +26,11 @@ ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "a caller's own token"
 LONGEST = 120  # seconds a test waits for what should take a few
 OPEN = ("queued", "running")
+
+
+def long(*values):
+    """The cases of a parametrized test left to the long run, where another one of the test stays in the usual run."""
+    return [pytest.param(*(one if isinstance(one, tuple) else (one,)), marks=pytest.mark.long) for one in values]
 
 
 class Refusal(AssertionError):

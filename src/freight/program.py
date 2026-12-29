@@ -17,7 +17,7 @@ LOGGED bytes the rest is left out. A line that is no message, a program
 that ends before it said `done` or `failed`, that went past a limit or ran
 longer than it may raises ProgramFailed.
 
-    Program(code_folder, entry, box, packages, log, folder, seconds)
+    Program(code_folder, entry, box, packages, log, disk, seconds)
         send(message, content)   an answer, with its bytes
         next(seconds)            the program's next message that is no log line, with its bytes; None past seconds
         close()                  stop the program, whatever it was doing
@@ -29,14 +29,15 @@ import threading
 import time
 from pathlib import Path
 
-from . import disk, messages, sandbox
-from .lines import INFO, WARNING, say
+from . import messages, sandbox
+from .disk import Disk, is_full
+from .lines import INFO, WARNING, say, written
 from .outbox import Outbox, Unread
 from .remote import Spooled
 
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 LINE = 64 << 10  # characters of one line of the program's log
-LOGGED = 64 << 20  # characters of the program's log in all
+LOGGED = 64 << 20  # bytes the program's log takes in all, with what each of its lines begins with
 ENDING = 5.0  # seconds a program has to end once it closed its output, and its last errors to come
 # what a terminal or a log would obey: control characters, line and paragraph separators, marks that turn the
 # direction of the text around, and surrogates, which no UTF-8 can say
@@ -55,16 +56,16 @@ class ProgramFailed(Exception):
 class Program:
     """One run of the code written in code_folder from its entry, in the sandbox box: it imports the packages
     installed in the folder packages (None: none), and its log lines go to log. What is too long for memory waits in
-    files of folder. seconds: how long it may run, the time it waits for an answer left out (None: no limit)."""
+    files of the disk. seconds: how long it may run, the time it waits for an answer left out (None: no limit)."""
 
-    def __init__(self, code_folder: Path, entry: str, box, packages: Path | None = None, log=say, folder=None,
-                 seconds: float | None = None):
-        self.log, self.folder, self.most = log, folder, seconds
+    def __init__(self, code_folder: Path, entry: str, box, packages: Path | None = None, log=say,
+                 disk: Disk | None = None, seconds: float | None = None):
+        self.log, self.disk, self.most = log, disk, seconds
         self._ran, self._logged, self._logging = 0.0, 0, threading.Lock()
         self.running = sandbox.start(box, sandbox.program_argv(code_folder, entry, packages),
                                      [str(one) for one in (code_folder, packages) if one is not None])
         self.process = self.running.process
-        self._waiting = Outbox(folder)
+        self._waiting = Outbox(disk)
         self._asked = queue.Queue(maxsize=1)  # the program's messages read ahead: (message, bytes), or an error
         self._closed = threading.Event()
         self._errors = threading.Thread(target=self._read_errors, name="errors-of-program", daemon=True)
@@ -98,7 +99,7 @@ class Program:
                 except ProgramFailed as error:
                     found = error
                 except Exception as error:  # noqa: BLE001 what this thread does not say, the job would wait for forever
-                    found = error if disk.is_full(error) else ProgramFailed(
+                    found = error if is_full(error) else ProgramFailed(
                         f"the program wrote what the freight cannot read: {type(error).__name__}")
                 if isinstance(found, Exception):
                     self.running.kill()
@@ -114,7 +115,7 @@ class Program:
     def _read(self) -> tuple[dict, Spooled | None]:
         while True:
             try:
-                found = messages.read(self.process.stdout, self.folder)
+                found = messages.read(self.process.stdout, self.disk)
             except messages.BadMessage as error:
                 raise ProgramFailed(self.running.why() and self._past() or f"the program wrote {error}") from None
             if found is None:
@@ -156,9 +157,9 @@ class Program:
                 return
             for line in text[:LOGGED].split("\n"):
                 said = plain(line[:LINE]) + ("..." if len(line) > LINE else "")
-                self._logged += len(said) + 1
+                self._logged += written(f"{who}: {said}", level)
                 if self._logged > LOGGED:
-                    self.log(f"the program logged more than {LOGGED:,} characters: the rest is left out", WARNING)
+                    self.log(f"the program's log takes more than {LOGGED:,} bytes: the rest is left out", WARNING)
                     return
                 self.log(f"{who}: {said}", level)
 

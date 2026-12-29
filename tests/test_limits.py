@@ -289,6 +289,19 @@ def test_a_log_without_end_is_cut_and_the_job_goes_on(freight):
     assert len(freight.said) < 80 * MIB
 
 
+@pytest.mark.long
+def test_the_log_of_a_program_is_measured_as_it_is_written(stopped):
+    """Lines of one letter: the time, the level and the job of each take most of the room."""
+    freight = stopped.start()
+    freight.deliver(freight.request(walk=program("""
+        for _ in range(200):
+            os.write(2, b"a\\n" * 10_000)
+        done(n=1)
+    """)))
+    freight.wait_said("the rest is left out")
+    assert 60 * MIB < len(freight.said.encode()) < 66 * MIB
+
+
 def test_a_queue_holds_so_many_jobs_and_says_when_it_is_full(stopped):
     freight = stopped.start(FREIGHT_QUEUED="2")
     held = freight.depot.hold("findCredits")

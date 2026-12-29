@@ -6,7 +6,7 @@
         keys(prefix), folders(prefix)   the keys of the files under a prefix; the names of the folders right under it
         holds(key)                      whether the dock holds a file
         fetch(key, sha256)              a file's bytes, checked
-        fetch_into(key, sha256, path)   a file written at path, checked
+        fetch_into(key, sha256, path, disk)   a file written at path, checked, in the room of the disk
         put(key, content, sha256)       bytes, or the local file at a path, stored: {key, sha256, bytes}
         delete(key)                     a file removed, nothing when there is none
         close()
@@ -19,6 +19,7 @@ from pathlib import Path
 
 import httpx2
 
+from .disk import Disk
 from .peers.dock_client import AuthenticatedClient
 from .peers.dock_client import models
 from .peers.dock_client.api.dock import get_health
@@ -80,7 +81,7 @@ class Dock:
             raise
         return True
 
-    def fetch_into(self, key: str, sha256: str, path: Path):
+    def fetch_into(self, key: str, sha256: str, path: Path, disk: Disk):
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_name(f"{path.name}.part")  # path holds the whole file or nothing
 
@@ -90,6 +91,7 @@ class Dock:
             with open(part, "wb") as out:
                 for piece in answer.iter_bytes(PIECE):
                     digest.update(piece)
+                    disk.need(len(piece))
                     out.write(piece)
             if digest.hexdigest() != sha256:
                 raise WrongFile(f"the dock's file {key} has the sha256 {digest.hexdigest()}, not {sha256}")
