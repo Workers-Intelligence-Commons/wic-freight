@@ -42,6 +42,7 @@ from .lines import WARNING, say
 FIRST, LONGEST = 0.1, 10.0  # seconds before the second try, and at most between two
 SILENT = (502, 503, 504)  # what a proxy answers for a service that does not
 FAULTS = ("invalid", "not_found", "refused", "digest_mismatch", "corrupt")  # refusals that name what was asked
+ASKED = (400, 404, 409, 413, 416, 422)  # and the statuses of those, whatever their code
 VERSION_STANDS = 60.0  # seconds a service's version is not asked again: it changes only when the service restarts
 PIECE = 1 << 20  # bytes read or sent at once
 IN_MEMORY = 32 << 20  # bytes of one answer kept in memory: a longer one goes to a file
@@ -154,7 +155,7 @@ class Remote:
     def _waited_for(self, error: Problem) -> bool:
         if error.code == "unavailable" or error.status in SILENT:
             return True
-        return bool(self.patience) and error.code not in FAULTS and error.status not in (400, 404, 409, 416, 422)
+        return bool(self.patience) and error.code not in FAULTS and error.status not in ASKED
 
     def _once(self, request: Callable[[], dict], read: Callable[[httpx2.Response], object]):
         with self._http.stream(**request()) as answer:

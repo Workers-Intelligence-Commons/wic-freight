@@ -4,7 +4,7 @@ name: freight
 services:
   freight:
     build: {context: ., target: service}
-    image: wic-freight:0.1.0
+    image: wic-freight
     restart: unless-stopped
     init: true
     stop_grace_period: 30s

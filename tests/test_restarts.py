@@ -2,6 +2,7 @@
 have given, a job that comes further is never given up, one that kills its process each time is, nothing outlives the
 service, and a job nobody can serve lets the others run."""
 
+import json
 import os
 import signal
 import subprocess
@@ -272,3 +273,27 @@ def test_a_journal_the_machine_cut_anywhere_is_taken_up(freight):
         journal.write_bytes(left(journal.read_bytes()))
         found = freight.start().ended(job)
         assert found["state"] == "done" and found["answer"]["id"] == whole["id"], found["problem"]
+
+
+@pytest.mark.parametrize("service, operation, status, code", [
+    ("depot", "findCredits", 413, "too_large"), ("dock", "putRecord", 413, "record_too_large"),
+    ("dock", "putFile", 400, "invalid")])
+def test_a_job_that_asks_what_a_service_never_gives_fails_with_its_reason(freight, service, operation, status, code):
+    """Waited for, it would be asked again for ever. A code this freight does not know is told apart by its status."""
+    said = json.dumps({"status": status, "code": code, "detail": "more than this service takes"}).encode()
+    getattr(freight, service).raw[operation] = (status, "application/problem+json", said)
+    found = freight.run(freight.request(), within=20)
+    assert found["state"] == "failed" and "more than this service takes" in found["problem"]
+    getattr(freight, service).raw.clear()
+    assert freight.run(freight.request())["state"] == "done"
+
+
+@pytest.mark.parametrize("status, code", [(503, "busy"), (504, "timeout"), (421, "misdirected"), (429, "slow_down")])
+def test_a_job_waits_for_a_service_that_refuses_everyone_for_a_while(freight, status, code):
+    said = json.dumps({"status": status, "code": code, "detail": "later"}).encode()
+    freight.depot.raw["findCredits"] = (status, "application/problem+json", said)
+    job = freight.ask("POST", "/v1/jobs", freight.request())["id"]
+    freight.wait_said("the depot does not answer")
+    freight.depot.raw.clear()
+    found = freight.ended(job)
+    assert (found["state"], found["restarts"]) == ("done", 0), found["problem"]

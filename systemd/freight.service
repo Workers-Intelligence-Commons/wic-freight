@@ -1,0 +1,26 @@
+# The freight as a service of a Linux machine (README.md, "On a server without Docker").
+[Unit]
+Description=wic-freight
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=freight
+WorkingDirectory=/opt/wic-freight
+# DEPOT, DOCK, DOCK_TOKEN and any other setting, in a file only root reads
+EnvironmentFile=/etc/freight.env
+Environment=FREIGHT_HOME=/var/lib/freight/home FREIGHT_TOKENS=/var/lib/freight/tokens
+StateDirectory=freight
+StateDirectoryMode=0700
+ExecStart=/opt/wic-freight/.venv/bin/freight serve
+Restart=always
+RestartSec=5
+# the control groups the freight holds the code of a request with
+Delegate=memory pids
+# the freight ends its jobs itself, and they resume when it starts again
+KillMode=mixed
+TimeoutStopSec=60
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

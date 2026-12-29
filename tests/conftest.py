@@ -1,8 +1,9 @@
 """The fixtures of the freight's tests: a freight between its two stand-ins
 (running.py, stand_ins.py), its depot holding one snapshot. The tests run in
-the sandbox the machine offers: bwrap where it confines a program, else
-none. Those marked `long` run when asked: pytest -m "long or not long"."""
+the sandbox the machine offers: bwrap where it is installed, else none.
+Those marked `long` run when asked: pytest -m "long or not long"."""
 
+import shutil
 from contextlib import contextmanager
 
 import pytest
@@ -13,12 +14,12 @@ from running import Freight
 
 @pytest.fixture(scope="session")
 def bwrap_confines() -> bool:
-    """Whether bwrap runs and confines a program on this machine."""
-    try:
-        sandboxes.check(sandboxes.chosen(sandboxes.BWRAP))
-        return True
-    except sandboxes.SandboxUnavailable:
+    """Whether this machine has bwrap. Where it is and does not confine a program, every test fails: skipped, they
+    would hide a sandbox that no longer holds."""
+    if shutil.which("bwrap") is None:
         return False
+    sandboxes.check(sandboxes.chosen(sandboxes.BWRAP))
+    return True
 
 
 @contextmanager

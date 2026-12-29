@@ -2,12 +2,19 @@
 environment, processes, files, terminal and keys, what it may write, the namespaces and sockets it may open, and what
 it can make the service's log say."""
 
+import errno
 import json
 import os
+import platform
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
+from freight import sandbox
 from hostile import program
+from running import LONGEST
 
 pytestmark = pytest.mark.usefixtures("confined")
 
@@ -207,3 +214,94 @@ def test_what_a_program_leaves_running_ends_with_its_job(freight):
         except OSError:
             pass
     assert left == []
+
+
+def test_nothing_that_runs_the_program_was_given_the_services_environment(freight):
+    """Read from outside, where the kernel hides nothing: what the sandbox does not hold, no way out can reach."""
+    held = freight.depot.hold("getListingSize")
+    job = freight.ask("POST", "/v1/jobs", freight.request(walk=program('''
+        ask({"type": "depot", "call": "listing_size", "args": {}})
+        done()
+    ''')))["id"]
+    assert held.reached.wait(LONGEST)
+    names, found = {}, subprocess.run(["pgrep", "-x", "bwrap"], capture_output=True, text=True).stdout.split()
+    pending = [one for one in found if str(freight.home) in _of(one, "cmdline")]
+    assert pending
+    while pending:
+        one = pending.pop()
+        names[one] = {part.split("=")[0] for part in _of(one, "environ").split("\0") if part}
+        pending += _of(one, f"task/{one}/children").split()
+    held.release.set()
+    freight.ended(job)
+    assert len(names) >= 2  # bwrap, and the program under it
+    assert set().union(*names.values()) <= {"HOME", "LANG", "PYTHONHASHSEED", "PWD", "LC_CTYPE"}
+
+
+def _of(process: str, name: str) -> str:
+    try:
+        return Path(f"/proc/{process}/{name}").read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def test_the_program_is_in_no_session_of_the_services(freight):
+    """In the service's own, it could type into the terminal the service was started from."""
+    found = result(freight, '''
+        done(session=os.getsid(0), terminal=tried(lambda: open("/dev/tty")))
+    ''')
+    assert found["session"] != 0 and isinstance(found["terminal"], str)
+
+
+# puts the filter on this process, then makes each call with arguments that would do nothing
+FILTERED = r'''
+import ctypes, json, sys
+from freight import seccomp
+
+libc = ctypes.CDLL(None, use_errno=True)
+code = seccomp.program("x86_64")
+column = 0
+
+
+class Program(ctypes.Structure):
+    _fields_ = [("length", ctypes.c_ushort), ("filter", ctypes.c_char_p)]
+
+
+assert libc.prctl(38, 1, 0, 0, 0) == 0 and libc.prctl(22, 2, ctypes.byref(Program(len(code) // 8, code))) == 0
+
+
+def errno(number, *args):
+    ctypes.set_errno(0)
+    found = libc.syscall(ctypes.c_long(number), *(ctypes.c_ulong(one) for one in args))
+    if found == 0 and number == seccomp.CLONE[0]:
+        libc._exit(0)
+    return ctypes.get_errno()
+
+
+bad = 2 ** 64 - 1
+print(json.dumps({
+    "refused": {name: errno(numbers[column], bad, bad, bad, bad, bad) for name, numbers in seccomp.REFUSED.items()},
+    "clone": {bit: errno(seccomp.CLONE[column], (1 << bit) | 17, 0, 0, 0, 0) for bit in range(16, 32)},
+    "clone3": errno(seccomp.CLONE3[column], 0, 0),
+    "socket": {kind: errno(seccomp.SOCKET[column], kind, 1, 0) for kind in range(1, 46)},
+    "x32": errno(seccomp.X32 + 39)}))
+'''
+
+
+@pytest.mark.skipif(platform.machine() != "x86_64", reason="the numbers of the calls are those of x86-64")
+def test_the_filter_refuses_by_itself_every_call_it_names():
+    """Alone, without the sandbox, whose other protections refuse most of them too."""
+    ran = subprocess.run([sys.executable, "-c", FILTERED], capture_output=True, text=True, timeout=LONGEST)
+    found = json.loads(ran.stdout or ran.stderr)
+    assert {name for name, error in found["refused"].items() if error != errno.EPERM} == set()
+    # mount, cgroup, host name, IPC, user, process, network: linux/sched.h
+    namespaces = {str(at) for at in (17, 25, 26, 27, 28, 29, 30)}
+    assert {bit for bit, error in found["clone"].items() if error == errno.EPERM} == namespaces
+    assert found["clone3"] == found["x32"] == errno.ENOSYS
+    assert {int(kind) for kind, error in found["socket"].items() if error != errno.EAFNOSUPPORT} == {1, 2, 10, 16}
+
+
+def test_the_sandbox_lets_no_namespace_be_made_even_without_its_filter():
+    """What a machine whose calls the filter does not know relies on."""
+    box = sandbox.chosen(sandbox.BWRAP)
+    box.filter = None
+    assert sandbox.check(box) == "confined"

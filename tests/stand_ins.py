@@ -10,6 +10,7 @@ A stand-in also fails as a far service does:
                word), "busy" (`unavailable`, 503) or "proxy" (a proxy's 502, which is no problem of the description)
     version    the version it says with its health
     cut        how many of its next answers of that operation end halfway: {operationId: count}
+    raw        {operationId: (status, content type, bytes)} answered as they are, whatever the description says
     hold(id)   the next request of that operation waits: a Hold, whose `reached` is set once it came, until `release`
 
     StandInDepot: texts, add, snapshot, erase
@@ -52,7 +53,7 @@ class StandIn:
     def __init__(self, description: Path):
         self.description = Description(description)
         self.faults, self.asked, self.silent = [], [], None  # asked: (operationId, the parameters), as they came
-        self.cut, self._holds = Counter(), {}
+        self.cut, self._holds, self.raw = Counter(), {}, {}
         self.version = self.description.document["info"]["version"]  # what it says of itself; None: nothing
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), type("Handler", (_Handler,), {"stand_in": self}))
         self.server.daemon_threads = True
@@ -128,6 +129,9 @@ class _Handler(BaseHTTPRequestHandler):
         operation, named = found
         query = dict(parse_qsl(url.query, keep_blank_values=True))
         service.asked.append((operation.id, {**named, **query}))
+        if operation.id in service.raw:
+            self._send(*service.raw[operation.id])
+            return
         try:
             if service.silent == "busy":
                 raise Problem(503, "unavailable")

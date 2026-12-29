@@ -14,7 +14,11 @@ have the right to submit the change under the project's license.
 ## Checks
 
 ```sh
-uv run pytest
+uv run pytest -n 4                       # the usual tests, about two minutes
+uv run pytest -n 4 -m long               # the long ones
+uv run scripts/clients.py --check        # the clients of the depot and the dock are what their descriptions give
+docker/test.sh                           # the tests of the sandbox, in a container run as the service's is
 ```
 
-CI runs the same tests on every push and pull request.
+CI runs them all on every push and pull request. The tests need
+bubblewrap, and skip nothing on a Linux machine with systemd.

@@ -1,4 +1,5 @@
-# The tests, on every push and pull request.
+# The tests, on every push and pull request: the usual ones, the long ones, those run in a container, and whether the
+# clients of the depot and the dock are what their descriptions give.
 name: ci
 
 on:
@@ -10,9 +11,34 @@ permissions:
 
 jobs:
   test:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: usual, tests: '-m "not long"'}
+          - {name: long, tests: "-m long"}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      # AppArmor would keep bubblewrap, and the tests that mount a small disk, from making a user namespace
       - run: sudo apt-get update && sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: uv run --locked pytest
+      - run: uv run --locked pytest -n 4 ${{ matrix.tests }}
+
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: docker/test.sh
+
+  clients:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run scripts/clients.py --check

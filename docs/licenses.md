@@ -19,6 +19,7 @@ AGPL-3.0-or-later.
 | httpcore2 | 2.18.3 | BSD-3-Clause |
 | httpx2 | 2.18.3 | BSD-3-Clause |
 | httpx2-jsfetch | 1.0 | BSD-3-Clause |
+| hypothesis | 6.179.0 | MPL-2.0 |
 | idna | 3.20 | BSD-3-Clause |
 | iniconfig | 2.3.1 | MIT |
 | jsonschema | 4.26.0 | MIT |
@@ -32,5 +33,24 @@ AGPL-3.0-or-later.
 | pyyaml | 6.0.3 | MIT |
 | referencing | 0.37.0 | MIT |
 | rpds-py | 2026.9.1 | MIT |
+| sortedcontainers | 2.4.0 | Apache-2.0 |
 | truststore | 0.10.5 | MIT |
 | typing-extensions | 4.16.0 | PSF-2.0 |
+
+hypothesis and sortedcontainers serve the tests alone: the service neither
+holds nor needs them. MPL-2.0 names the AGPL among the licenses its files may
+be combined with, and no file of hypothesis is marked as an exception.
+
+## Files taken from elsewhere
+
+`docker/seccomp.json` is the default profile of
+[moby/profiles](https://github.com/moby/profiles) at the commit
+`8c7b0d245fcc96dcb12ded02e1c2a976933cda90`, under Apache-2.0, with one rule
+added at its end.
+
+## Images
+
+The container is built from the image of Python on Debian, whose programs
+keep their own licenses, with bubblewrap (LGPL-2.0-or-later), a program the
+freight starts. The profile `https` runs Caddy (Apache-2.0) beside it. None
+of them is in this repository.

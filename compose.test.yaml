@@ -6,7 +6,7 @@ services:
   tests:
     extends: {file: compose.yaml, service: freight}
     build: {context: ., target: test}
-    image: wic-freight-tests:0.1.0
+    image: wic-freight-tests
     restart: "no"
     networks: !reset null
     ports: !reset []

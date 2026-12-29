@@ -19,14 +19,23 @@ The freight is a service. `freight serve` answers its callers over HTTP and
 runs its queue. The routes, their arguments, their answers and their
 refusals are described in
 [openapi.yaml](../openapi.yaml), and this document
-holds what that description leaves out. The other subcommands of `freight`,
-but `sandbox`, call the service.
+holds what that description leaves out. `freight token` gives a
+caller a token and `freight sandbox` checks the machine; the other
+subcommands call the service.
 
 The freight reads one depot and delivers on one dock, both over HTTP, as
 the description each gives of itself says. The package keeps a copy of the
 two descriptions beside the clients generated from them, in
 `src/freight/peers/`. To follow a new version of one,
-replace its copy, then run `uv run scripts/clients.py`.
+replace its copy, then run `uv run scripts/clients.py`; with `--check`, it
+says whether the clients are what the copies give.
+
+Each of the three services says its version in the header `Service-Version`
+of `GET /v1/health`. The freight relies on a depot or a dock only once it
+said a version of the family its copy describes: the same first two numbers
+below 1.0, the same first one from 1.0 on. Otherwise it refuses requests
+(`incompatible`), says which version of which service it needs, and its jobs
+wait.
 
 The Python module `freight.api` works out a request's delivery key with no
 service at hand.
@@ -61,7 +70,12 @@ What the service has a default for:
 | `FREIGHT_RETRY_SECONDS` | how long a job tries again for a depot or a dock that stopped answering ([The queue](#the-queue)); 600 by default |
 | `FREIGHT_READERS` | how many reads the program asks ahead run side by side ([Reading the snapshot](#reading-the-snapshot)); 4 by default |
 | `FREIGHT_SANDBOX` | the sandbox the code runs in: `bwrap` (the default) or `none` ([The sandbox](#the-sandbox)) |
-| `FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS` | the bytes of address space and the processor seconds the program may take; three quarters of the machine's memory and no limit by default |
+| `FREIGHT_CONNECTIONS` | the callers answered at once; 256 by default |
+| `FREIGHT_REQUEST_SECONDS` | the seconds a request has to arrive whole; 300 by default |
+| `FREIGHT_QUEUED` | the jobs that may wait at once; 10,000 by default |
+| `FREIGHT_SPARE_BYTES` | the bytes a job leaves free on the disk of `FREIGHT_HOME`; 1 GiB by default |
+
+[The limits](#the-limits) gives the settings that bound a job.
 
 The service listens on 127.0.0.1, port 8002, unless `--host` and `--port`
 say otherwise. It speaks plain HTTP: put a freight reached from another
@@ -75,7 +89,7 @@ A request is a JSON object:
 {
   "depot": "<the depot's public address>",
   "snapshot": {"name": "<name>", "owner": "<depot>", "change": 32118, "digest": "<sha256>"},
-  "code": {"files": {"wpt_corpus/build.py": "..."}, "entry": "wpt_corpus.build:corpus",
+  "code": {"files": {"stories/count.py": "..."}, "entry": "stories.count:main",
            "packages": [{"key": "<the wheel's key on the dock>", "sha256": "<sha256>"}]},
   "settings": {"bytes": 4718592000},
   "inputs": {"vocabulary": "<delivery key>"},
@@ -133,6 +147,18 @@ no freight at hand once the request gives its snapshot's `change` and
 `digest`. A request that names its snapshot by its name alone, or not at
 all, has a key only once resolved against the depot.
 
+Three things a program may see are not in the key: `threads`, which follows
+the machine and the setting `FREIGHT_READERS`; the version of Python the
+freight runs on; and the processor. What the code writes must not depend on
+them, or the same key would name two deliveries. The limits of the freight
+are not in the key either: they stop a program, and never change what it
+gets.
+
+The name a request gives its depot is written into the read log, and the
+read log is part of what the delivery's `id` covers. So a delivery made for
+a request that names the depot by its address and one made for a request that
+names it by its name have the same key and files, and different `id`s.
+
 `freight.api.key(request)` gives the delivery key of a request, and refuses
 (`Refused`) one whose snapshot gives no `change` and `digest`.
 `freight.api.canonical(request)` gives the request in the form the key
@@ -159,7 +185,8 @@ The freight installs no dependency of a wheel and asks no package index for
 anything. So a request names every wheel its code needs, each made for the
 Python and the machine of the freight. A request is refused when the dock
 lacks a wheel or holds another file under its key, when a file is no wheel,
-or when two wheels hold different files at one path.
+when two wheels hold different files at one path, or when its wheels take
+more room than [the limits](#the-limits) allow.
 
 ## The exchange with the code
 
@@ -231,9 +258,10 @@ program's answers, the read log and a resumed job's journal are the same
 whatever the readers, and with one reader the freight takes up one question
 at a time.
 The answers the freight sent wait in the pipe, and in the freight's memory
-or, past 32 MiB each, in a file of its home, until the program reads them.
-So a program bounds what waits by how many questions it sends ahead. A program that asks one question at a time gets
-no read in parallel.
+or, past 64 MiB, in a file of its home, until the program reads them.
+So a program bounds what waits by how many questions it sends ahead: one that
+leaves more than 64 GiB of answers unread fails its job. A program that asks
+one question at a time gets no read in parallel.
 
 ### Reading an input
 
@@ -259,7 +287,8 @@ instead of in one message:
 
 Each path is written once, by `write` or by `open`: a second one for the
 same path fails the job. So does an `append` or a `close` of a path that
-is not open, and a file still open when the program sends `done`.
+is not open, a file still open when the program sends `done`, and a path that
+is a file in one message and a folder in another.
 
 ### The store
 
@@ -283,8 +312,12 @@ log with `log`.
 | `{"type": "failed", "reason": R}` | the code cannot do its job, and the job fails with that reason |
 
 Neither `done` nor `failed` gets an answer: the program exits after
-sending one. A program that exits before `done` or `failed`, or writes a
-line that is no message, fails the job.
+sending one. A program that exits before `done` or `failed`, closes its
+output, or writes anything that is no message, fails the job.
+
+The freight writes the job's log into its own, each line marked as the
+program's, its control characters escaped. What the program writes on its
+standard error goes there too.
 
 ### Resuming
 
@@ -344,26 +377,101 @@ erasure: its kind, tags, size and credits say nothing of what it wrote.
 
 The program runs in the sandbox the setting `FREIGHT_SANDBOX` names:
 
-- `bwrap`, the default: bubblewrap, in new namespaces of every kind, so
-  with no network at all. Its environment is empty and every capability
-  dropped. It sees the machine's system folders and Python's own library read
-  only, without the packages installed among them, its code and its packages
-  read only, a private `/tmp`, and nothing else of the machine. It dies with
-  the freight.
+- `bwrap`, the default: [bubblewrap](https://github.com/containers/bubblewrap),
+  in new namespaces of every kind, so with no network at all. Its environment
+  is empty and every capability dropped. It sees the machine's system folders
+  and Python's own library, without the packages installed among them, its
+  code and its packages. All of it is read only: the program writes in `/tmp`
+  and `/dev/shm` alone, which are in memory and its own. It sees neither the
+  machine's name nor its processes, holds no open file but its three
+  streams, and dies with the freight. A filter refuses the calls that would
+  make another namespace, mount, reach the kernel's keys or open a socket
+  that is not of its own network.
 - `none`: the program runs as the freight's user with no confinement, its
   environment emptied but for the search path. It runs only when the
-  setting names it, and is meant for a machine without bubblewrap.
+  setting names it, and is meant for a test machine without bubblewrap.
 
-Either way the program's address space and processor time are bounded
-(`FREIGHT_MEMORY`, `FREIGHT_CPU_SECONDS`), each file it writes in the
-sandbox holds at most 64 GiB, and it holds at most 4,096 files open at
-once. The freight refuses a request (`unavailable`) while its sandbox cannot
-run a program or does not confine it. `freight sandbox` checks the sandbox of
-the machine it runs on.
+The freight refuses a request (`unavailable`) while its sandbox cannot run a
+program or does not confine it. `freight sandbox` checks the sandbox of the
+machine it runs on.
+
+The filter knows the calls of x86-64 and of 64-bit ARM. On another processor
+the freight runs without it, and says so when it starts.
 
 On Ubuntu, bubblewrap is the package `bubblewrap`, and its AppArmor
 profile `bwrap-userns-restrict` lets it make the user namespaces Ubuntu
 restricts for unprivileged programs.
+
+## The limits
+
+What a job may take is bounded for all its processes together, the children
+its program starts included. A program past a limit is stopped, and its job
+fails with the name of the setting.
+
+| Setting | What it bounds | By default |
+| --- | --- | --- |
+| `FREIGHT_MEMORY` | the bytes of memory of the program's processes, with what they write in `/tmp` and `/dev/shm` | three quarters of the machine's, or of the container's |
+| `FREIGHT_PROCESSES` | the processes and threads that run at once | 4,096, or 64 for each core when that is more |
+| `FREIGHT_CPU_SECONDS` | the processor seconds | no limit |
+| `FREIGHT_JOB_SECONDS` | the seconds the program runs, those it waits for the freight's answers left out, counted again when the job resumes | no limit |
+| `FREIGHT_WRITTEN_BYTES` | the bytes the program writes in files of its delivery and in the store | 1 TiB |
+| `FREIGHT_PACKAGES_BYTES` | the bytes its packages hold once unpacked | 64 GiB |
+
+These have no setting:
+
+| What | The most |
+| --- | --- |
+| the bytes one message carries | 1 GB |
+| the line of one message | 16 MiB |
+| the files of a delivery | 1,000,000, and as many as the dock takes in one record: the note names each |
+| the path of a file | 900 characters, 255 in each name |
+| the files its packages hold | 200,000 |
+| `/tmp` | 256 MiB |
+| one file written in the sandbox | 64 GiB |
+| the files one process holds open | 4,096 |
+| the job's log | 64 MiB, the rest left out |
+
+What holds the memory depends on the machine:
+
+- in a control group the service was given, the kernel holds it, and nothing
+  goes past. The systemd unit of [README.md](../README.md) gives one
+  (`Delegate=memory pids`);
+- anywhere else, a container included, the freight looks at the program's
+  processes four times a second and stops them once they are past. A program
+  may go past in between, by what it can fill in that time. Should the
+  machine run short of memory, the kernel ends the program before the
+  service. In a container, `FREIGHT_CONTAINER_MEMORY` holds the freight and
+  its program together.
+
+The processor seconds are looked at four times a second everywhere. The
+service says when it starts which of the two holds the memory, and any
+limit it cannot hold.
+
+## In a container
+
+`compose.yaml` runs the service with a file system it cannot write but for
+its volume and `/tmp`, as a user that is not root, without any capability and
+without a way to gain one. The sandbox needs three of the protections Docker
+adds by default to be opened. None of them gives the container a right
+over the machine:
+
+| Setting | What it opens | Why |
+| --- | --- | --- |
+| `seccomp:./docker/seccomp.json` | Docker's own list of the kernel's calls, with `clone`, `mount`, `pivot_root`, `sethostname`, `umount2` and `unshare` allowed. A process of the container can then make a user namespace, inside which it has capabilities over what it makes there. That exposes more of the kernel to a program that would find a fault in it | bubblewrap makes the sandbox with them |
+| `systempaths=unconfined` | Docker no longer hides some files of `/proc` and `/sys`, such as `/proc/kcore` and `/proc/sysrq-trigger`. They stay closed by their own permissions, since the container's user is not root and has no capability | the kernel lets a user namespace mount its own `/proc` only where none of it is hidden |
+| `apparmor=unconfined` | AppArmor's profile for containers, on the machines that have it | that profile refuses every mount |
+
+The program of a request gets none of this: its own filter refuses those
+calls again. `docker/test.sh` runs the tests of the sandbox in a container
+with these settings.
+
+On Ubuntu, AppArmor may still refuse a user namespace to a container. The
+service then starts and says that no job runs, and the machine's
+administrator allows it with
+`sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
+
+The container gets neither `privileged` nor Docker's socket: each would give
+the machine to whoever gets out of the sandbox.
 
 ## Who may send a request
 
@@ -376,7 +484,9 @@ line, the name of its caller, then the SHA-256 of the token. Blank lines
 and lines that start with `#` count for nothing. The freight reads the file
 at each request, so a token added or taken away counts at once. It never
 prints a token. It refuses a file that another user, root aside, owns or
-may write.
+may write. `freight token NAME` writes the line of a new token and prints the
+token, once; `freight token NAME --remove` takes it away. Without the file,
+nobody may ask for work.
 
 The freight's home is readable and writable by its user alone, and the
 service does not start on a home or a queue another user owns or may write.
@@ -395,15 +505,28 @@ key has at most one job queued or running. A cancelled job never runs, and a
 running one's process is stopped. A job that has begun to write its delivery
 note can no longer be cancelled, so a cancelled job never delivers.
 
-A job the service was stopped under resumes when the service starts again, at
-most three times.
+A job the service was stopped under resumes when the service starts again, as
+many times as it takes. A job whose process is killed, or whose machine
+stops, resumes too, for as long as it comes further each time. It fails when
+that happens four times in a row with no answer more than the time before,
+since it may be the cause.
 
 A depot or a dock that stops answering fails no job. The job asks again, for
 as long as `FREIGHT_RETRY_SECONDS` says. Then it goes back to its place in
 the queue, and no job runs until both services answer again. It resumes where
 it was, as many times as it takes. An answer cut short is asked again and
 never read as whole. A job's `restarts` counts every time it was resumed,
-whatever the cause.
+whatever the cause, and its `waiting` says what it waits for.
+
+A service may answer and refuse only what one job asks. That job is then set
+aside, for 2 seconds at first and up to 10 minutes, and the jobs behind it
+run. When its turn comes back it asks for 10 seconds at most, until it comes
+further. A refusal that names a fault of what was asked, such as a text the
+depot does not hold or a delivery note larger than the dock keeps, fails the
+job.
+
+A disk without room is waited for in the same way: nothing is lost, and what
+could not be written is written once there is room.
 
 ## A delivery on the dock
 
@@ -452,8 +575,8 @@ The delivery note holds:
 ## Erasures
 
 The freight finds which deliveries an erasure reached, since the depot
-marks no delivery. It asks the depot which erasures the depot carried out since the last mark the freight saw,
-which its home keeps. An erasure reaches a delivery when the
+marks no delivery. It asks the depot which erasures the depot carried out
+since the last mark the freight saw, which its home keeps. An erasure reaches a delivery when the
 delivery's read log says the code read the content of a text the erasure
 removed or cut ([The read log](#the-read-log)); a text the code only
 listed, or whose metadata alone it read, does not. The freight
@@ -463,6 +586,13 @@ for a check,
 so a delivery is known to be reached only once the freight has asked. Once
 a job wrote its note, it also asks which erasures the depot carried out
 while the job ran.
+
+A delivery whose note or read log cannot be read stays as it is, and holds
+back neither the others nor the jobs. The freight says so in its log and in
+the answer of a check (`unreadable`), and keeps from which erasure on it must
+be looked at again. Every later check does, until the read log can be read
+or the delivery is gone from the dock. Until then its files may hold an
+erased text: put the read log back, or delete the delivery.
 
 The freight deletes from the dock the files under `files/` of a delivery
 an erasure reached, since an erasure obliges whoever holds the text to
