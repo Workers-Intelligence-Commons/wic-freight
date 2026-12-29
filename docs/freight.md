@@ -35,7 +35,8 @@ of `GET /v1/health`. The freight relies on a depot or a dock only once it
 said a version of the family its copy describes: the same first two numbers
 below 1.0, the same first one from 1.0 on. Otherwise it refuses requests
 (`incompatible`), says which version of which service it needs, and its jobs
-wait.
+wait. The command `freight` asks the same of the freight it calls, and stops
+with an error when their versions do not go together.
 
 The Python module `freight.api` works out a request's delivery key with no
 service at hand.

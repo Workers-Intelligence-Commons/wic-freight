@@ -1,7 +1,9 @@
 """The calls the freight command makes of the service FREIGHT names, with
 the token FREIGHT_TOKEN holds.
 
-    Freight()                      the service the settings name
+The service is asked its version before anything else (freight.versions).
+
+    Freight()                      the service the settings name; WrongVersion for one this command was not made for
         call(method, path, ...)    the JSON of its answer; Problem for a refusal, Unavailable without an answer
         pages(path, name)          every entry of the pages of a route, under that name
 """
@@ -13,6 +15,7 @@ import httpx2
 
 from freight.remote import Problem, Unavailable
 from freight.settings import address, setting
+from freight.versions import HEADER, VERSION, check
 
 TIMEOUT = httpx2.Timeout(connect=10, read=300, write=120, pool=None)  # a check of erasures may read every read log
 
@@ -22,12 +25,13 @@ class Freight:
         token = setting("FREIGHT_TOKEN")
         self._http = httpx2.Client(base_url=address("FREIGHT"), timeout=TIMEOUT,
                                    headers={"Authorization": f"Bearer {token}"} if token else {})
+        self._known = False  # whether it said a version that suits
 
     def call(self, method: str, path: str, body=None, **query):
-        try:
-            answer = self._http.request(method, path, json=body, params=query)
-        except httpx2.TransportError as error:
-            raise Unavailable(f"the freight at {self._http.base_url} does not answer: {error}") from None
+        if not self._known:
+            check("freight", self._answer("GET", "/v1/health").headers.get(HEADER), VERSION)
+            self._known = True
+        answer = self._answer(method, path, json=body, params=query)
         try:
             found = answer.json()
             if answer.is_success:
@@ -36,6 +40,12 @@ class Freight:
         except (ValueError, KeyError, TypeError):
             raise Problem(f"what answers at {self._http.base_url} is no freight (status {answer.status_code})", None,
                           answer.status_code) from None
+
+    def _answer(self, method: str, path: str, **sent) -> httpx2.Response:
+        try:
+            return self._http.request(method, path, **sent)
+        except httpx2.TransportError as error:
+            raise Unavailable(f"the freight at {self._http.base_url} does not answer: {error}") from None
 
     def pages(self, path: str, name: str) -> Iterator[dict]:
         after = {}

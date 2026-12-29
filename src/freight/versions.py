@@ -9,7 +9,8 @@ must be the same, from 1.0 on the first alone.
 
     VERSION                       the freight's
     described(name)               the version the copy of a service's description gives
-    check(name, said)             WrongVersion unless the version a service says suits that copy
+    check(name, said, known)      WrongVersion unless the version a service says suits that copy, or known when given;
+                                  what the freight's own command asks of the service it calls
 """
 
 import re
@@ -29,7 +30,10 @@ class WrongVersion(Exception):
     def __init__(self, service: str, said: str | None, known: str):
         what = f"says version {said}" if said else f"says no version (its health answer has no {HEADER})"
         super().__init__(f"the {service} {what} and this freight, {VERSION}, was written for {service} "
-                         f"{known}: run a {service} {_family(known)}, or a freight made for that {service}")
+                         f"{known}: run a {service} {_family(known)}, or a freight made for that {service}"
+                         if service != "freight" else
+                         f"the freight that answers {what} and this command is of version {known}: run a freight "
+                         f"{_family(known)}, or the command of that freight")
         self.service, self.said, self.known = service, said, known
 
 
@@ -50,7 +54,7 @@ def _family(known: str) -> str:
     return ".".join([*_numbers(known), "x"])
 
 
-def check(name: str, said: str | None):
-    known = described(name)
+def check(name: str, said: str | None, known: str | None = None):
+    known = known or described(name)
     if _numbers(said) != _numbers(known):
         raise WrongVersion(name, said, known)
