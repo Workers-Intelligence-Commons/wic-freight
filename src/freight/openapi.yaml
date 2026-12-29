@@ -204,8 +204,8 @@ paths:
       description: |
         The freight deletes the files of every delivery whose code read the content of an erased text, and writes the
         erasure into its note. It also checks by itself before every job. A delivery whose note or read log cannot be
-        read stays as it is and is named in `unreadable`; the freight looks at it again at each check, for all the
-        erasures it missed.
+        read, or whose files or note the dock refuses to change, is named in `unreadable`; the freight looks at it
+        again at each check, for all the erasures it missed.
       responses:
         "200":
           description: What it found
@@ -221,7 +221,7 @@ paths:
                   unreadable:
                     type: array
                     items: {$ref: "#/components/schemas/Sha256"}
-                    description: The keys of the deliveries that may hold an erased text and whose note or read log cannot be read
+                    description: The keys of the deliveries that may hold an erased text and whose note or read log cannot be read or changed
         default: {$ref: "#/components/responses/Problem"}
 components:
   securitySchemes:

@@ -17,9 +17,9 @@ run (Queue.give_up); it is then tried for BRIEF seconds alone, until it comes
 further. A disk without room is waited for in the same way.
 
 A job that ended without a delivery leaves nothing: its work folder is
-removed, and so are the files it put under its delivery's files/ on the dock
-when the dock holds no note of that key, so no file of a delivery stays that
-no note names and no erasure could reach. A dock that does not answer then is asked again, before
+removed, and so is the folder it wrote on the dock, unless it announced its
+delivery there (freight.deliveries.drop), so no file of a delivery stays that
+no erasure could reach. A dock that does not answer then is asked again, before
 any other job runs.
 
     Runner(settings).run(stop)   run the queue until stop, a threading.Event, is set
@@ -163,12 +163,11 @@ class Runner:
         for job, key in self.queue.leftovers():
             shutil.rmtree(self.queue.work_folder(key), ignore_errors=True)
             try:
-                if deliveries.of_key(self.dock, key) is None:
-                    deliveries.discard(self.dock, key)
+                deliveries.drop(self.dock, key, job)
             except (Unavailable, WrongVersion):
                 return False
             except Problem as error:
-                say(f"the files of the job {job} stay on the dock under {deliveries.folder_of(key)}/files/: {error}",
+                say(f"the files of the job {job} stay on the dock under {deliveries.run_folder(key, job)}/: {error}",
                     ERROR)
             self.queue.cleaned(job)
         return True
@@ -213,7 +212,7 @@ def _run_job(settings: Settings, job: str):
         queue.give_up(job, str(why), journal.stat().st_size if journal.exists() else 0)
     try:
         mark = erasures.check(queue, depot, dock, settings.retry + 60)["mark"]
-        found = Job(queue.request(job), depot, dock, work, resume=state["restarts"] > 0, since=mark,
+        found = Job(queue.request(job), depot, dock, work, job, resume=state["restarts"] > 0, since=mark,
                     may_deliver=lambda: queue.delivering(job), most=settings.most,
                     noting=lambda: erasures.noting(queue.home, settings.retry + 60)).run()
         if found["key"] != key:

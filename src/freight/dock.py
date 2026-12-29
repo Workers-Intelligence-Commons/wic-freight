@@ -9,12 +9,14 @@
         fetch_into(key, sha256, path, disk)   a file written at path, checked, in the room of the disk
         put(key, content, sha256)       bytes, or the local file at a path, stored: {key, sha256, bytes}
         delete(key)                     a file removed, nothing when there is none
+        once()                          the same dock, asked each thing once whatever the patience, while a block runs
         close()
 """
 
 import hashlib
 import os
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx2
@@ -39,12 +41,20 @@ class Dock:
     """The dock at that address, which knows the freight by token."""
 
     def __init__(self, address: str, token: str, patience: float = 0, timeout: httpx2.Timeout = PATIENT):
-        self.address = address
+        self.address, self._given = address, (address, token, 0, timeout)
         self.remote = Remote("dock", AuthenticatedClient(base_url=address, token=token, timeout=timeout),
                              get_health._get_kwargs, patience)
 
     def close(self):
         self.remote.close()
+
+    @contextmanager
+    def once(self):
+        other = Dock(*self._given)
+        try:
+            yield other
+        finally:
+            other.close()
 
     def health(self):
         self.remote.health()

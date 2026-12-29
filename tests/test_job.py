@@ -8,11 +8,18 @@ import json
 import os
 import signal
 import threading
+import time
 
 import pytest
 
+from freight import job as job_of
+from freight import lock, sandbox
+from freight.depot import Depot
+from freight.dock import Dock
+from freight.program import ProgramFailed
+from hostile import program
 from programs import AHEAD, WALK
-from running import LONGEST, Refusal
+from running import LONGEST, Refusal, long
 
 # WALK, but for the size of its pages, which it draws at random: a program that does not make the same calls again
 RANDOM = WALK.replace('settings.get("page", 5)', '1000 + int.from_bytes(os.urandom(2)) // 2').replace(
@@ -98,7 +105,7 @@ def test_the_code_reads_its_snapshot_by_every_call_and_each_is_logged_with_its_f
     assert "held" in flags["fox-3"] and note["reads"]["credited"] == 1
 
 
-@pytest.mark.parametrize("cut", ["readContents", "putFile", "findCredits", "putRecord"])
+@pytest.mark.parametrize("cut", ["putFile", "putRecord", *long("readContents", "findCredits")])
 def test_a_job_cut_short_resumes_to_the_same_delivery_without_putting_its_files_again(freight, cut):
     request = freight.request(read=4)
     whole = freight.deliver(request)
@@ -272,8 +279,8 @@ def test_the_reads_asked_ahead_run_side_by_side_as_many_as_the_setting_says(stop
     assert freight.deliver(freight.request(walk=AHEAD))["result"] == {"asked": 13} and most == [3]
 
 
-@pytest.mark.parametrize("cut, readers, again", [("getContent", "3", "1"), ("readContents", "1", "3"),
-                                                 ("putFile", "3", "3")])
+@pytest.mark.parametrize("cut, readers, again", [("getContent", "3", "1"), *long(("readContents", "1", "3"),
+                                                                         ("putFile", "3", "3"))])
 def test_a_job_that_reads_ahead_resumes_to_the_same_delivery_whatever_the_readers(stopped, cut, readers, again):
     freight = stopped.start(FREIGHT_READERS=readers)
     request = freight.request(walk=AHEAD)
@@ -295,3 +302,72 @@ def test_a_job_that_reads_ahead_resumes_to_the_same_delivery_whatever_the_reader
 def test_a_read_asked_ahead_that_the_freight_refuses_fails_the_job(stopped, readers):
     freight = stopped.start(FREIGHT_READERS=readers)
     assert "at revision 1, not 7" in failed(freight, freight.request(walk=AHEAD, bad=7))
+
+
+def test_a_file_the_note_does_not_name_does_not_stay_beside_it(freight):
+    """A former start of the job may have written one the program did not write again: no erasure would reach it."""
+    held = freight.depot.hold("findCredits")
+    job = freight.ask("POST", "/v1/jobs", freight.request())
+    assert held.reached.wait(60)
+    stray = f"deliveries/{job['key']}/runs/{job['id']}/files/stray.txt"
+    freight.dock.put(stray, b"a text")
+    held.release.set()
+    note = freight.ended(job["id"])["answer"]
+    assert note["files"] and stray not in freight.dock.files
+    assert {one["key"] for one in note["files"]} == {one for one in freight.dock.files if "/files/" in one}
+
+
+def test_a_job_waits_for_whoever_changes_the_notes_before_it_changes_its_own(freight):
+    held = freight.dock.hold("putRecord")
+    job = freight.ask("POST", "/v1/jobs", freight.request())["id"]
+    assert held.reached.wait(60)  # its check of before is over, and its delivery is being announced
+    freight.depot.erase(freight.texts[0])
+    with lock.waited(freight.home / "erasures.lock", 60):
+        held.release.set()
+        until = time.monotonic() + 1.5
+        while time.monotonic() < until:
+            assert freight.ask("GET", f"/v1/jobs/{job}")["state"] == "running"
+            assert not any(freight.dock.note(key.split("/")[1])["erasures"] for key in list(freight.dock.files)
+                           if key.endswith("delivery.json"))
+    assert [one["id"] for one in freight.ended(job)["answer"]["erasures"]] == ["fox-e1"]
+
+
+def test_a_file_the_dock_says_it_stored_otherwise_is_never_delivered(freight):
+    said = {"key": "x", "sha256": "0" * 64, "bytes": 5}
+    freight.dock.raw["putFile"] = (200, "application/json", json.dumps(said).encode())
+    found = freight.run(freight.request(walk=program('ask({"type": "write", "path": "a"}, b"hello"); done()')))
+    assert found["state"] == "failed" and "0" * 64 in found["problem"]
+    assert not [one for one in freight.dock.files if one.endswith("delivery.json")]
+
+
+def test_a_path_too_long_and_a_name_too_long_say_so(freight):
+    for path, fits in (("a" * 256, False), ("a" * 255, True), ("/".join(["a" * 100] * 8 + ["b" * 93]), False),
+                       ("/".join(["a" * 100] * 8 + ["b" * 92]), True)):
+        found = freight.run(freight.request(walk=program('ask({"type": "open", "path": settings["path"]}); '
+                                                         'ask({"type": "close", "path": settings["path"]}); done()'),
+                                            path=path))
+        assert found["state"] == ("done" if fits else "failed"), (len(path), found["problem"])
+        assert fits or "holds at most 900 characters, 255 in each name" in found["problem"]
+
+
+def test_a_program_that_writes_more_files_than_a_note_names_is_stopped_while_it_writes(freight, monkeypatch):
+    """Not at its end, after days. Counted by the job itself, which this starts with the room of a small note."""
+    many = program("""
+        for at in range(20_000):
+            ask({"type": "write", "path": f"folder/{at:06}.txt"}, b"x")
+        done()
+    """)
+    monkeypatch.setattr(job_of, "NOTED", 200_000)
+    dock = Dock(freight.dock.url, freight.dock.TOKEN)
+    one = job_of.Job(freight.request(walk=many), Depot(freight.depot.url), dock, freight.folder / "work", "run1",
+                     box=sandbox.chosen(freight.environ["FREIGHT_SANDBOX"]))
+    with pytest.raises(ProgramFailed, match="files the program writes would take more than 200,000 bytes"):
+        one.run()
+    wrote = len([key for key in freight.dock.files if "/files/" in key])
+    assert 200 < wrote < 200_000 // 200
+    # and what it counted is what the note takes: one file fewer fits
+    fits = many.replace("20_000", str(wrote))
+    note = job_of.Job(freight.request(walk=fits), Depot(freight.depot.url), dock, freight.folder / "work2", "run2",
+                      box=sandbox.chosen(freight.environ["FREIGHT_SANDBOX"])).run()
+    assert len(note["files"]) == wrote and len(json.dumps(note, indent=1)) <= 200_000 < len(
+        json.dumps(note, indent=1)) * 1.1

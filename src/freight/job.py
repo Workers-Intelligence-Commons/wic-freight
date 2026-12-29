@@ -14,10 +14,12 @@ message the program sends, in order:
   work folder; the first read of an input joins its whole read log to the
   delivery's;
 - `write`, or `open`, `append` and `close`: a file of the delivery, put on
-  the dock under files/ once it is whole;
+  the dock under files/ of the job's own folder there (run,
+  freight.deliveries) once it is whole;
 - `put` and `get`: the job's store, a file of the work folder;
 - `done`: the read log, the code and the note put on the dock, the note
-  last, once every file under files/ the note does not name is deleted;
+  last, once every file under files/ the note does not name is deleted. When
+  another freight delivered the same meanwhile, its delivery is the job's;
   `failed`: the job fails with the code's reason.
 
 With several readers (freight.readers), the exchange takes up the
@@ -36,9 +38,10 @@ on the dock before is not put again. The store and the read log are made
 again by the same messages. Once past the journal, the job goes on as if it
 had never stopped.
 
-What a job may take is bounded (freight.settings.Most, FILES): the bytes the
-program writes in all, the time it runs, the room its packages take, and the
-disk of the freight, of which a part stays free. A disk without room ends the
+What a job may take is bounded (freight.settings.Most, NOTED): the bytes the
+program writes in all, the time it runs, the room its packages take, its
+note, which names each file, and the disk of the freight, of which a part
+stays free. A disk without room ends the
 run as a service that does not answer does (freight.disk.Full): it is no
 fault of the code, and the job resumes once there is some.
 
@@ -95,7 +98,9 @@ MARK = "since"  # the file of the work folder that keeps the erasure mark the jo
 POLL = 0.002  # seconds the exchange waits for the program's next message while a read asked ahead goes on
 TAKEN = 4  # the messages taken up and not yet answered, for each reader, when there are several
 HELD = 64 << 20  # bytes those messages carry at most, past the first
-FILES = 1_000_000  # files a delivery holds at most: its note names each
+# bytes a note takes at most as a dock keeps it: 32 MiB is the most a dock takes by default, and the rest is for the
+# erasures to come, about a hundred bytes each
+NOTED = 30 << 20
 PATH = 900  # bytes of a file's path at most, which a dock can keep under the delivery's folder
 NAME = 255  # bytes of one name of a path at most, which a disk can keep
 
@@ -108,6 +113,11 @@ def threads(readers: int = 1) -> int:
 
 def _refused(kind: str, error: Exception) -> ProgramFailed:
     return ProgramFailed(f"the program sent a {kind} the freight does not answer: {error}")
+
+
+def _noted(value) -> int:
+    """The bytes a value takes in a note as a dock keeps it: indented JSON."""
+    return len(json.dumps(value, ensure_ascii=False, indent=1).encode("utf-8", "backslashreplace"))
 
 
 class Taken(NamedTuple):
@@ -259,7 +269,7 @@ class Cancelled(Exception):
 
 class Job:
     """One request run, as the module says. depot: the depot the job reads; dock: the dock it delivers on; work: its
-    local folder; resume: whether a former run of the same job may have left its journal there; since: the erasure
+    local folder; run: the job's own name, under which it writes on the dock; resume: whether a former run of the same job may have left its journal there; since: the erasure
     mark of the depot the queue saw before the job (None: none looked for after); box: the sandbox the code runs in
     (None: the one the settings name, freight.sandbox.configured); readers: how many threads read the content the
     code asks ahead (None: as the settings say, freight.readers.count); most: what the job may take; noting: what
@@ -267,10 +277,10 @@ class Job:
     may_deliver: asked once, right before the delivery note is written, whether the job may write it: Cancelled when
     it may not."""
 
-    def __init__(self, request: dict, depot: Depot, dock: Dock, work: Path, *, resume: bool = False,
+    def __init__(self, request: dict, depot: Depot, dock: Dock, work: Path, run: str = "", *, resume: bool = False,
                  since: int | None = None, log=say, box=None, readers: int | None = None, may_deliver=lambda: True,
                  most: Most = Most(), noting=nullcontext):
-        self.given, self.depot, self.dock, self.work = request, depot, dock, Path(work)
+        self.given, self.depot, self.dock, self.work, self.name = request, depot, dock, Path(work), run
         self.resume, self.since, self.say, self.box = resume, since, log, box
         self.reading, self.may_deliver, self.most, self.noting = readers, may_deliver, most, noting
         self.request = canonical(request)
@@ -287,7 +297,7 @@ class Job:
         self.inputs = {name: deliveries.usable(self.dock, key, name)
                        for name, key in self.request["inputs"].items()}
         self.key = delivery_key(self.request)
-        self.folder = deliveries.folder_of(self.key)
+        self.folder = deliveries.run_folder(self.key, self.name)
         known = deliveries.of_key(self.dock, self.key)
         if known is not None and known.get("erasures"):
             raise Refused(f"an erasure reached the delivery {self.key} "
@@ -308,7 +318,7 @@ class Job:
             self.since = kept if self.since is None else min(kept, self.since)
         if self.known is not None:
             if self.resume and marked.exists():  # a former run wrote the note, and may have stopped before its check
-                return self._erased_while_made(self.known)
+                return self._erased_while_made(self._delivered(self.known))
             self.say(f"delivery {self.key} of snapshot {self.row['name']} is on the dock already")
             return self.known
         if self.box is None:
@@ -328,6 +338,8 @@ class Job:
         self.folders, self.wrote = set(), 0  # the folders of its files; the bytes it wrote
         self.disk = Disk(self.work, self.most.spare)
         self.disk.need(sum(len(one) for one in self.request["code"]["files"].values()))
+        self.noted = _noted(self._note({}, [], {}, {}))  # the bytes its note takes, with a line for each of its files
+        self._note_holds("what the request says")
         self.journal, self.store = Journal(self.work / "journal"), Store(self.work / "store.sqlite", self.disk)
         self.readers = readers_of.Readers(self.depot, self.reading or readers_of.count(threads()))
         try:
@@ -494,9 +506,19 @@ class Job:
         above = {str(one) for one in PurePosixPath(path).parents} - {"."}
         if path in self.folders or any(one in self.files or one in self.open for one in above):
             raise ValueError(f"the file {path} is a folder of another file, or lies in one")
-        if len(self.files) + len(self.open) >= FILES:
-            raise ProgramFailed(f"the program writes more than {FILES:,} files")
         self.folders |= above
+        entry = self._entry(path, "0" * 64, 10**15)
+        self.noted += _noted(entry) + 2 * (len(entry) + 2)  # two levels deeper, on as many lines
+        self._note_holds(f"the {len(self.files) + len(self.open) + 1:,} files the program writes")
+
+    def _note_holds(self, what: str):
+        if self.noted > NOTED:
+            raise ProgramFailed(f"{what} would take more than {NOTED:,} bytes in the delivery's note, which names each "
+                                "file: write fewer files, larger ones, or shorter paths and results")
+
+    def _entry(self, path: str, sha256: str, size: int) -> dict:
+        """A file of the delivery as its note names it."""
+        return {"path": path, "key": f"{self.folder}/files/{path}", "sha256": sha256, "bytes": size}
 
     def _wrote(self, size: int):
         """Count bytes the program writes, before they are."""
@@ -513,7 +535,7 @@ class Job:
             stored = self.dock.put(key, content, sha256)
             if stored["sha256"] != sha256:
                 raise ProgramFailed(f"the dock holds {path} with the sha256 {stored['sha256']}, not {sha256}")
-        self.files[path] = {"path": path, "key": key, "sha256": sha256, "bytes": size}
+        self.files[path] = self._entry(path, sha256, size)
         return {"type": "written", "sha256": sha256}
 
     def _write(self, message: dict, content: Spooled | None):
@@ -579,37 +601,53 @@ class Job:
         code = json.dumps(self.request["code"], sort_keys=True, ensure_ascii=False).encode("utf-8")
         code_file = self.dock.put(f"{self.folder}/code.json", code, hashlib.sha256(code).hexdigest())
         files = [self.files[path] for path in sorted(self.files)]
-        deliveries.discard(self.dock, self.key, {one["key"] for one in files})
-        note = {
-            "key": self.key,
-            "id": fingerprint({"key": self.key, "files": [[one["path"], one["sha256"]] for one in files],
-                               "reads": reads["sha256"]}),
-            "depot": self.request["depot"], "request": shown(self.request), "origin": origin(self.given),
-            "snapshot": self.snapshot, "inputs": self.request["inputs"], "result": result, "files": files,
-            "code": {"key": code_file["key"], "sha256": code_file["sha256"], "bytes": len(code)},
-            "reads": {"key": reads["key"], "sha256": reads["sha256"], "bytes": len(log),
-                      "revisions": self.log.revisions(), "credited": self.log.credited()},
-            "erasures": [], "made_at": datetime.now(UTC).isoformat(), "format": FORMAT,
-        }
+        deliveries.discard(self.dock, self.folder, {one["key"] for one in files})
+        note = self._note(result, files,
+                          {"key": code_file["key"], "sha256": code_file["sha256"], "bytes": len(code)},
+                          {"key": reads["key"], "sha256": reads["sha256"], "bytes": len(log),
+                           "revisions": self.log.revisions(), "credited": self.log.credited()})
+        self.noted = _noted(note)
+        self._note_holds("its files and the program's result")
+        other = deliveries.of_key(self.dock, self.key)
+        if other is not None:
+            self.say(f"delivery {self.key}: another freight delivered it meanwhile")
+            return self._erased_while_made(self._delivered(other))
         if not self.may_deliver():
             raise Cancelled(f"the job of the delivery {self.key} was cancelled")
-        note = self._erased_while_made(self.dock.put_record(f"{self.folder}/{deliveries.NOTE}", note))
+        note = self._erased_while_made(self._delivered(deliveries.announce(self.dock, note)))
         self.say(f"delivery {self.key} of snapshot {self.row['name']}: {len(files)} files, "
                  f"{note['reads']['revisions']:,} text revisions read, id {note['id']}")
         return note
 
+    def _note(self, result: dict, files: list[dict], code: dict, reads: dict) -> dict:
+        return {
+            "key": self.key,
+            "id": fingerprint({"key": self.key, "files": [[one["path"], one["sha256"]] for one in files],
+                               "reads": reads.get("sha256")}),
+            "depot": self.request["depot"], "request": shown(self.request), "origin": origin(self.given),
+            "snapshot": self.snapshot, "inputs": self.request["inputs"], "result": result, "files": files,
+            "code": code, "reads": reads, "erasures": [], "made_at": datetime.now(UTC).isoformat(), "format": FORMAT,
+        }
+
+    def _delivered(self, note: dict) -> dict:
+        """The note of the delivery, this run's or another's, once nothing of this run is left that it does not
+        need."""
+        deliveries.drop(self.dock, self.key, self.name)
+        return note
+
     def _erased_while_made(self, note: dict) -> dict:
-        """The note once the erasures the depot carried out since the job's mark are applied to it; as it is
-        without a mark."""
-        if self.since is None:
-            return note
+        """The note once it has the erasures another freight wrote into its run's record, and those the depot carried
+        out since the job's mark, when it has one, are applied to it."""
         with self.noting():
+            note = deliveries.settle(self.dock, note)
+            if self.since is None:
+                return note
             found = self.depot.erasures(self.since)["erasures"]
             reached, unreadable = erasures.reach(self.dock, [note], found)
         if unreadable:  # the job wrote it moments ago: asked again when it resumes, from the same mark
             raise Unavailable(f"the delivery {self.key} cannot be read back: {unreadable[self.key]}")
         if reached:
-            note = deliveries.of_key(self.dock, self.key)
+            note = deliveries.of_key(self.dock, self.key) or note
             self.say(f"delivery {self.key}: an erasure carried out while it was made reached a text it read; "
                      "its files are deleted")
         return note

@@ -424,7 +424,7 @@ These have no setting:
 | --- | --- |
 | the bytes one message carries | 1 GB |
 | the line of one message | 16 MiB |
-| the files of a delivery | 1,000,000, and as many as the dock takes in one record: the note names each |
+| the delivery note, which names each file and holds the result | 30 MiB of indented JSON; it leaves room for the erasures to come in the 32 MiB a dock takes by default. With paths of 20 characters, about 100,000 files |
 | the path of a file | 900 characters, 255 in each name |
 | the files its packages hold | 200,000 |
 | `/tmp` | 256 MiB |
@@ -539,15 +539,31 @@ A delivery lies on the dock under its key:
 
 ```
 deliveries/<delivery key>/
-    delivery.json      the delivery note, written last
-    code.json          the code the request sent
-    reads              the read log
-    files/...          what the code wrote
+    delivery.json          the delivery note, written last
+    runs/<job>/
+        code.json          the code the request sent
+        reads              the read log
+        files/...          what the code wrote
+delivery-runs/<delivery key>/<job>.json    the record of a job that delivers
 ```
+
+The note names each of these files by its key on the dock: read them by
+those keys. In a delivery made before the folder `runs`, `code.json`, `reads`
+and `files/` are right beside the note, and there is no record.
+
+A job writes only in its own folder, so several freights may share a dock and
+make the same delivery at the same time. The first to end writes its note,
+and the others answer with that delivery and delete what they wrote. When two
+write their notes at the same moment, the last note stays, and both
+deliveries keep all their files: a caller may have read either note. The
+record, written before the note, names the job's read log. The freight
+finds by it, at each erasure, the delivery whose note was replaced.
 
 A job that ends without a delivery (refused, failed or cancelled) leaves
 no delivery note, and the freight deletes the files it wrote before it runs
-another job. A delivery
+another job. When the home of a freight is lost while a job runs, nothing
+deletes what that job wrote: it stays in a folder of `runs` that has no
+record, and no erasure reaches it. Delete such a folder by hand. A delivery
 keeps under `files/` only the files its note names. A delivery stays on
 the dock, and the freight deletes only the files of one an erasure reached
 ([Erasures](#erasures)).
@@ -571,7 +587,7 @@ The delivery note holds:
 | `snapshot` | its `id`, `name`, `owner`, `change` and `digest` |
 | `inputs` | the key of each input, by name |
 | `result` | what the code answered with `done` |
-| `files` | each file the code wrote, by its path: its `path` under `files/`, its `key`, `sha256` and `bytes` on the dock |
+| `files` | each file the code wrote, by its path: its `path`, its `key`, `sha256` and `bytes` on the dock |
 | `code` | the `key`, `sha256` and `bytes` of `code.json` on the dock |
 | `reads` | the read log's `key`, `sha256` and `bytes` on the dock, how many text revisions it holds (`revisions`), and how many of them had their content read (`credited`) |
 | `erasures` | the erasures that reached the delivery, each its `id` and `found_at`, when the freight found it, in UTC |
@@ -592,12 +608,14 @@ so a delivery is known to be reached only once the freight has asked. Once
 a job wrote its note, it also asks which erasures the depot carried out
 while the job ran.
 
-A delivery whose note or read log cannot be read stays as it is, and holds
-back neither the others nor the jobs. The freight says so in its log and in
+A delivery whose note or read log cannot be read, or whose files or note the
+dock refuses to change, holds back neither the others nor the jobs, nor the
+list of deliveries, which leaves out a note that cannot be read. The freight says so in its log and in
 the answer of a check (`unreadable`), and keeps from which erasure on it must
-be looked at again. Every later check does, until the read log can be read
-or the delivery is gone from the dock. Until then its files may hold an
-erased text: put the read log back, or delete the delivery.
+be looked at again. Every later check does, until the erasures are applied to
+it or the delivery is gone from the dock. Until then its files may hold an
+erased text: put the note or the read log back, or delete the delivery, with
+its records under `delivery-runs/`.
 
 The freight deletes from the dock the files under `files/` of a delivery
 an erasure reached, since an erasure obliges whoever holds the text to
