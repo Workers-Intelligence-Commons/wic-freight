@@ -105,6 +105,21 @@ def test_a_queue_filled_with_a_later_layout_opens_and_runs(stopped, layout):
     assert found["request"]["settings"] == {"read": 1}
 
 
+def test_a_queue_of_a_later_freight_is_refused_and_left_as_it_is(stopped):
+    stopped.start().deliver(stopped.request(read=1))
+    stopped.stop()
+    con = sqlite3.connect(stopped.home / "queue.sqlite")
+    con.execute("PRAGMA user_version = 99")
+    con.close()
+    process = stopped.command("serve", "--port", "0")
+    said, _ = process.communicate(timeout=60)
+    assert process.returncode == 1 and "later freight" in said and "99" in said and "Traceback" not in said
+    con = sqlite3.connect(stopped.home / "queue.sqlite")
+    assert con.execute("PRAGMA user_version").fetchone() == (99,)
+    assert con.execute("SELECT count(*) FROM jobs").fetchone() == (1,)
+    con.close()
+
+
 def test_a_queue_opened_by_many_processes_at_once_is_upgraded_once(tmp_path):
     home = tmp_path / "home"
     home.mkdir(mode=0o700)

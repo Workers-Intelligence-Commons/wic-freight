@@ -94,6 +94,10 @@ class Busy(QueueError):
         self.job = job
 
 
+class Newer(QueueError):
+    """A later freight made the queue's file: this one cannot tell what it holds. Nothing was read or changed."""
+
+
 class QueueFull(QueueError):
     """As many jobs wait as the freight keeps: nothing was queued."""
 
@@ -134,13 +138,17 @@ def guarded(home: Path):
 def connected(home: Path, write: bool = False):
     """A connection to the queue's file in home, its tables made; with
     write, one transaction that holds the file's write lock from its start.
-    Unsafe when another user may write the home or the file (guarded)."""
+    Unsafe when another user may write the home or the file (guarded), Newer for the file of a later freight."""
     guarded(home)
     con = sqlite3.connect(home / "queue.sqlite", timeout=BUSY, isolation_level=None)
     try:
         con.row_factory = sqlite3.Row
         _write_ahead(con)
-        if con.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
+        version = con.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise Newer(f"the queue of {home} was made by a later freight (layout {version}, this one knows "
+                        f"{SCHEMA_VERSION}): run that freight, or give this one another FREIGHT_HOME")
+        if version < SCHEMA_VERSION:
             _upgrade(con)
         if write:
             con.execute("BEGIN IMMEDIATE")

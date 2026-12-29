@@ -528,6 +528,9 @@ job.
 A disk without room is waited for in the same way: nothing is lost, and what
 could not be written is written once there is room.
 
+The queue keeps the last 1,000 jobs that ended. A freight opens the queue of
+an earlier one and refuses to start on the queue of a later one.
+
 ## A delivery on the dock
 
 A delivery lies on the dock under its key:
