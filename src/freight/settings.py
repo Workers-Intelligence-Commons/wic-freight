@@ -10,6 +10,7 @@ the environment, else from the `.env` file of the working folder.
     Settings.read()      what the service runs with
 """
 
+import ipaddress
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,6 +71,17 @@ def address(name: str) -> str:
                            f"a file, a folder or a bucket: start it with `{name.lower()} serve`, then set {name} to "
                            f"its address, such as http://127.0.0.1:{PORTS[name]}")
     return found.rstrip("/")
+
+
+def in_clear(host: str | None, scheme: str = "http") -> bool:
+    """Whether what goes to that host, a token included, crosses a network unencrypted: not over https, nor on this
+    machine alone."""
+    if scheme == "https" or host is None or host == "localhost":
+        return False
+    try:
+        return not ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return True
 
 
 def seconds(name: str, by_default: float) -> float:

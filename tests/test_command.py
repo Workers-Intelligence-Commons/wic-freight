@@ -2,7 +2,9 @@
 
 import json
 
-from running import LONGEST, TOKEN
+import pytest
+
+from running import LONGEST, TOKEN, Refusal
 
 
 def called(freight, *argv, **settings) -> tuple[int, str]:
@@ -51,3 +53,39 @@ def test_a_caller_is_told_what_to_set_and_when_no_freight_answers(stopped):
 def test_the_sandbox_is_checked_on_the_machine_the_command_runs_on(stopped):
     code, said = called(stopped, "sandbox")
     assert code == 0 and "the sandbox runs code" in said
+
+
+def test_a_token_given_works_at_once_and_one_taken_away_no_longer(freight):
+    code, token = called(freight, "token", "grace", FREIGHT_TOKENS=str(freight.tokens))
+    token = token.strip()
+    assert code == 0 and len(token) >= 40
+    assert token not in freight.tokens.read_text() and freight.tokens.stat().st_mode & 0o077 == 0
+    assert freight.ask("GET", "/v1/jobs", token=token) == freight.ask("GET", "/v1/jobs") == []
+    code, said = called(freight, "token", "grace", FREIGHT_TOKENS=str(freight.tokens))
+    assert code == 1 and "has a token already" in said
+    assert called(freight, "token", "grace", "--remove", FREIGHT_TOKENS=str(freight.tokens))[0] == 0
+    with pytest.raises(Refusal) as refused:
+        freight.ask("GET", "/v1/jobs", token=token)
+    assert refused.value.code == "unauthorized" and freight.ask("GET", "/v1/jobs") == []
+    code, said = called(freight, "token", "grace", "--remove", FREIGHT_TOKENS=str(freight.tokens))
+    assert code == 1 and "names no caller grace" in said
+
+
+def test_the_first_token_makes_the_file_for_its_user_alone(stopped):
+    file = stopped.folder / "fresh"
+    token = called(stopped, "token", "ada", FREIGHT_TOKENS=str(file))[1].strip()
+    assert file.stat().st_mode & 0o777 == 0o600
+    stopped.start(FREIGHT_TOKENS=str(file))
+    assert stopped.ask("GET", "/v1/jobs", token=token) == []
+    for name in ("two words", "#ada", "", "a\nb"):
+        code, said = called(stopped, "token", name, FREIGHT_TOKENS=str(file))
+        assert code == 1 and "one word" in said
+
+
+def test_the_service_warns_of_a_token_that_would_travel_in_clear(stopped):
+    for settings, warned in (({}, False), ({"DOCK": "http://dock.example:8000"}, True),
+                             ({"DOCK": "http://192.0.2.7:8000"}, True), ({"DOCK": "https://dock.example"}, False)):
+        stopped.lines.clear()
+        stopped.start(**settings)
+        assert ("is not encrypted, the token included" in stopped.said) == warned, stopped.said
+        stopped.stop()

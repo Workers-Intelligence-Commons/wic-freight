@@ -36,7 +36,7 @@ import sys
 import threading
 import time
 import traceback
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from freight.lines import ERROR, INFO, WARNING, say
 from freight.settings import PORTS
@@ -87,7 +87,7 @@ def serve(host: str, port: int) -> int:
     from freight import bounds, sandbox
     from freight.runner import Runner
     from freight.service import Service
-    from freight.settings import Settings, needed
+    from freight.settings import Settings, in_clear, needed
 
     from .server import serve as listening
     from .tokens import Tokens
@@ -96,6 +96,15 @@ def serve(host: str, port: int) -> int:
     bounds.settle()  # before a thread or a process starts, so that all of them are in the group it takes
     for sure, said in _held(sandbox):
         say(said, INFO if sure else WARNING)
+    for name, address in (("DEPOT", settings.depot), ("DOCK", settings.dock)):
+        url = urlsplit(address)
+        if in_clear(url.hostname, url.scheme):
+            say(f"what goes to {name}, {address}, is not encrypted"
+                f"{', the token included' if name == 'DOCK' else ''}: use https unless that network is one only this "
+                "machine is on", WARNING)
+    if in_clear(host):
+        say(f"listening on {host}, the freight answers without encryption: what is in front of it speaks https "
+            "(README.md, \"On a server\"), or a caller's token can be read on the way", WARNING)
     server = listening(Service(settings), Tokens(needed("FREIGHT_TOKENS")), host, port)
     runner, stop, broken = Runner(settings), threading.Event(), []
 

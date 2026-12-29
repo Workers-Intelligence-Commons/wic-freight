@@ -95,7 +95,8 @@ def _outside() -> bytes:
     return made.getvalue()
 
 
-@pytest.mark.parametrize("data, said", [(b"no wheel", "cannot be installed"), (_outside(), "outside of itself")])
+@pytest.mark.parametrize("data, said", [(b"no wheel", "cannot be installed"), (_outside(), "outside of itself")],
+                         ids=["no wheel", "outside"])
 def test_a_file_that_is_no_wheel_or_leaves_its_folder_is_refused(freight, data, said):
     done = freight.run(freight.request(walk=IMPORTS, packages=sent(freight, a=data), imports=["a"]))
     assert done["state"] == "refused" and said in done["problem"] and "wheels/a.whl" in done["problem"]
@@ -109,4 +110,95 @@ def test_a_wheel_the_dock_lacks_or_holds_otherwise_is_refused(freight):
     assert refused.value.code == "refused"
     other = {**named, "sha256": hashlib.sha256(b"another").hexdigest()}
     done = freight.run(freight.request(walk=IMPORTS, packages=[other], imports=["a"]))
+    assert done["state"] == "refused" and "wheels/a.whl" in done["problem"]
+
+
+def _packed(act) -> bytes:
+    """A wheel changed by act, given its archive open to add to it."""
+    made = io.BytesIO(wheel("a", {"a.py": ""}))
+    with zipfile.ZipFile(made, "a", zipfile.ZIP_DEFLATED) as held:
+        act(held)
+    return made.getvalue()
+
+
+def _link(held):
+    one = zipfile.ZipInfo("a_link.py")
+    one.external_attr = 0o120777 << 16
+    held.writestr(one, "/etc/passwd")
+
+
+def _device(held):
+    one = zipfile.ZipInfo("a_device")
+    one.external_attr = 0o060666 << 16
+    held.writestr(one, "")
+
+
+def _setuid(held):
+    one = zipfile.ZipInfo("a_program")
+    one.external_attr = 0o106777 << 16
+    held.writestr(one, "#!/bin/sh")
+
+
+def test_a_wheel_makes_only_plain_files_whatever_it_says_of_them(freight):
+    data = _packed(lambda held: (_link(held), _device(held), _setuid(held)))
+    note = freight.deliver(freight.request(packages=sent(freight, a=data), walk='''
+import json, os, stat, sys
+
+
+def main():
+    folder = os.path.dirname(os.path.realpath(__import__("a").__file__))
+    kinds = {one: oct(os.lstat(os.path.join(folder, one)).st_mode) for one in os.listdir(folder)
+             if one.startswith("a_")}
+    print(json.dumps({"type": "done", "result": kinds}), flush=True)
+'''))
+    kinds = {name: int(mode, 8) for name, mode in note["result"].items()}
+    assert set(kinds) == {"a_link.py", "a_device", "a_program"}
+    assert all(mode & 0o177000 == 0o100000 for mode in kinds.values())  # a plain file, without setuid nor setgid
+    assert kinds["a_program"] & 0o111 and not kinds["a_device"] & 0o111
+
+
+@pytest.mark.parametrize("name", ["/etc/out.py", "a/../../out.py", "..\\out.py", "C:out.py", "n" * 300 + ".py",
+                                  "a.data/purelib/../../../out.py"])
+def test_a_wheel_whose_files_would_go_elsewhere_is_refused(freight, name):
+    data = _packed(lambda held: held.writestr(zipfile.ZipInfo(name), ""))
+    done = freight.run(freight.request(walk=IMPORTS, packages=sent(freight, a=data), imports=["a"]))
+    assert done["state"] == "refused" and "wheels/a.whl" in done["problem"]
+    assert not list(freight.folder.rglob("out.py"))
+
+
+def _lying(data: bytes) -> bytes:
+    """The same archive, each file said to hold ten bytes in its list."""
+    at = data.index(b"PK\x01\x02")
+    while (at := data.find(b"PK\x01\x02", at)) >= 0:
+        data = data[:at + 24] + (10).to_bytes(4, "little") + data[at + 28:]
+        at += 4
+    return data
+
+
+def test_a_wheel_that_grows_past_the_limit_is_refused_whatever_size_it_says(stopped):
+    freight = stopped.start(FREIGHT_PACKAGES_BYTES=str(20 << 20))
+    bomb = _packed(lambda held: held.writestr("zeros.py", bytes(200 << 20)))
+    assert len(bomb) < 1 << 20
+    for data in (bomb, _lying(bomb)):
+        done = freight.run(freight.request(walk=IMPORTS, packages=sent(freight, a=data), imports=["a"]))
+        assert done["state"] == "refused" and "wheels/a.whl" in done["problem"], done["problem"]
+    # and those of several wheels are counted together
+    halves = sent(freight, **{name: wheel(name, {f"{name}.py": "#" * (12 << 20)}) for name in ("a", "b")})
+    done = freight.run(freight.request(walk=IMPORTS, packages=halves, imports=["a"]))
+    assert done["state"] == "refused" and "FREIGHT_PACKAGES_BYTES" in done["problem"]
+    freight.deliver(freight.request(walk=IMPORTS, packages=halves[:1], imports=["a"]))
+
+
+def test_a_wheel_of_too_many_files_is_refused(freight):
+    data = _packed(lambda held: [held.writestr(zipfile.ZipInfo(f"m/{at}"), "") for at in range(200_001)])
+    done = freight.run(freight.request(walk=IMPORTS, packages=sent(freight, a=data), imports=["a"]))
+    assert done["state"] == "refused" and "200,000 files" in done["problem"]
+
+
+@pytest.mark.parametrize("cut", [lambda data: data[:-30], lambda data: data[:len(data) // 2],
+                                 lambda data: data[:60] + b"\xff" * 40 + data[100:], lambda data: b""],
+                         ids=["end", "half", "damaged", "empty"])
+def test_a_wheel_damaged_before_it_was_stored_is_refused(freight, cut):
+    done = freight.run(freight.request(walk=IMPORTS, packages=sent(freight, a=cut(wheel("a", {"a.py": "x = 1" * 99}))),
+                                       imports=["a"]))
     assert done["state"] == "refused" and "wheels/a.whl" in done["problem"]
