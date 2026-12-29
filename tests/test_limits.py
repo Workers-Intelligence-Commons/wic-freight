@@ -80,6 +80,7 @@ def test_the_folders_in_memory_count_as_memory(bounded):
     assert "FREIGHT_MEMORY" in said
 
 
+@pytest.mark.long
 def test_what_processes_share_counts_once(bounded):
     """200 MiB in shared memory read by four processes is 200 MiB, not 800."""
     freight = bounded.start(FREIGHT_MEMORY=str(500 * MIB))
@@ -140,6 +141,7 @@ def test_the_processor_time_is_that_of_every_process_together(bounded):
     assert "FREIGHT_CPU_SECONDS" in said
 
 
+@pytest.mark.long
 def test_children_that_ended_still_count_in_the_processor_time(bounded):
     freight = bounded.start(FREIGHT_CPU_SECONDS="3")
     assert "FREIGHT_CPU_SECONDS" in refused(freight, '''
@@ -170,6 +172,7 @@ def test_no_group_of_a_job_stays_once_it_ended(bounded):
     assert [one.name for one in group.parent.iterdir() if one.is_dir()] == [group.name]
 
 
+@pytest.mark.long
 def test_a_program_runs_no_longer_than_the_setting_says_the_services_time_left_out(stopped):
     freight = stopped.start(FREIGHT_JOB_SECONDS="3")
     assert "FREIGHT_JOB_SECONDS" in refused(freight, "import time; time.sleep(600)")
@@ -227,6 +230,7 @@ def _peak(freight) -> int:
     return most
 
 
+@pytest.mark.long
 @pytest.mark.parametrize("body", ['''
     stdout.write(json.dumps({"type": "write", "path": "x", "bytes": 900_000_000}).encode() + b"\\n")
     for _ in range(9000):

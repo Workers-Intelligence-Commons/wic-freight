@@ -327,3 +327,23 @@ def test_the_program_has_no_capability_even_where_the_service_runs_as_root():
                          timeout=LONGEST)
     user, capabilities = json.loads(ran.stdout or f'["{ran.returncode}", {json.dumps(ran.stderr)}]')
     assert (user, capabilities.strip()) == (0, str(["0" * 16] * 5))
+
+
+def test_the_program_sees_none_of_the_packages_installed_beside_its_python(freight):
+    """Where the machine's Python and its system keep packages, there is an empty folder."""
+    folders = sandbox.hidden()
+    found = result(freight, "done(seen={one: tried(lambda: os.listdir(one)) for one in settings['folders']})",
+                   folders=folders)["seen"]
+    assert folders and found == {one: [] for one in folders}
+
+
+def test_a_machine_short_of_memory_ends_the_program_before_the_service(freight):
+    """And no file a program writes, nor how many it holds open, goes past what the document says."""
+    found = result(freight, """
+        import resource
+        done(score=int(open("/proc/self/oom_score_adj").read()),
+             file=resource.getrlimit(resource.RLIMIT_FSIZE), files=resource.getrlimit(resource.RLIMIT_NOFILE))
+    """)
+    mine = int(Path(f"/proc/{freight.process.pid}/oom_score_adj").read_text())
+    assert found["score"] == 1000 > mine
+    assert found["file"] == [64 << 30] * 2 and found["files"] == [4096] * 2

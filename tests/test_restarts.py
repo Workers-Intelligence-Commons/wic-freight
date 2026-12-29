@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from hostile import program
-from running import LONGEST
+from running import LONGEST, long
 from stand_ins import Problem
 
 # asks the content of each text, one after the other, and writes them
@@ -65,10 +65,11 @@ def files(freight, key: str) -> set[str]:
     return {one for one in freight.dock.files if one.startswith(f"deliveries/{key}/")}
 
 
-# the requests that write, or that follow a write: the file streamed, the summary, the read log, the code, the note,
-# and the erasures asked before the job and once its note is written
-CUTS = [("dock", "putFile", at) for at in (1, 2, 3, 4)] + [("dock", "putRecord", 1)] \
-    + [("depot", "listErasures", at) for at in (1, 2, 3)]
+# the requests that write, or that follow a write: the file streamed, the summary, the read log, the code, the
+# record of the job, the note, and the erasures asked before the job and once its note is written
+CUTS = [("dock", "putFile", 1), ("dock", "putRecord", 2), ("depot", "listErasures", 3),
+        *long(*(("dock", "putFile", at) for at in (2, 3, 4)), ("dock", "putRecord", 1),
+              *(("depot", "listErasures", at) for at in (1, 2)))]
 
 
 @pytest.mark.parametrize("stored", [False, True], ids=["before", "after"])
@@ -117,6 +118,7 @@ def _quietly(freight, request):
         pass
 
 
+@pytest.mark.long
 def test_a_job_that_comes_further_outlives_any_number_of_kills(freight):
     seen, allowed, reached = set(), [0], threading.Event()
     release = threading.Event()
@@ -221,7 +223,7 @@ def test_a_second_signal_does_not_cut_the_stop_short(freight):
     assert freight.start().ended(job)["restarts"] == 1
 
 
-@pytest.mark.parametrize("code, status", [("unavailable", 503), ("internal", 500), ("unauthorized", 401)])
+@pytest.mark.parametrize("code, status", [("internal", 500), *long(("unavailable", 503), ("unauthorized", 401))])
 def test_a_job_whose_call_a_service_refuses_lets_the_others_run_and_ends_once_it_is_answered(stopped, code, status):
     freight = stopped.start(FREIGHT_RETRY_SECONDS="0.2")
     given = freight.depot.findCredits
@@ -291,7 +293,7 @@ def test_a_job_that_asks_what_a_service_never_gives_fails_with_its_reason(freigh
     assert freight.run(freight.request())["state"] == "done"
 
 
-@pytest.mark.parametrize("status, code", [(503, "busy"), (504, "timeout"), (421, "misdirected"), (429, "slow_down")])
+@pytest.mark.parametrize("status, code", [(503, "busy"), *long((504, "timeout"), (421, "misdirected"), (429, "slow_down"))])
 def test_a_job_waits_for_a_service_that_refuses_everyone_for_a_while(freight, status, code):
     said = json.dumps({"status": status, "code": code, "detail": "later"}).encode()
     freight.depot.raw["findCredits"] = (status, "application/problem+json", said)

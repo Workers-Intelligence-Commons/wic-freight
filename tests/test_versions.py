@@ -7,7 +7,7 @@ import httpx2
 import pytest
 
 from freight import versions
-from running import ROOT, Refusal
+from running import ROOT, Refusal, long
 
 
 def test_the_service_says_the_version_of_its_package_and_of_its_description(freight):
@@ -33,7 +33,7 @@ def test_which_versions_suit(monkeypatch, known, said, suits):
     assert "depot" in told and known in told and (said or "no version") in told
 
 
-@pytest.mark.parametrize("said", ["0.2.0", None])
+@pytest.mark.parametrize("said", ["0.2.0", *long(None)])
 @pytest.mark.parametrize("service", ["depot", "dock"])
 def test_a_service_of_another_version_is_not_relied_on_and_a_job_waits_for_the_right_one(stopped, service, said):
     freight = stopped.start(FREIGHT_RETRY_SECONDS="0.2")

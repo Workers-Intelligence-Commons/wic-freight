@@ -2,12 +2,15 @@
 for it, goes back to the queue once it waited as long as the settings say,
 resumes when both answer again, and gives the delivery it would have given."""
 
+import json
+import sqlite3
 import time
 
 import pytest
 
+from hostile import program
 from programs import AHEAD, WALK
-from running import LONGEST, Refusal
+from running import LONGEST, Refusal, long
 
 # what a job asks first of the service that then stops, and what of the job is still to come
 STOPS = [("depot", "readListing"), ("dock", "putFile")]
@@ -32,7 +35,7 @@ def stopped_under(freight, request, service: str, asked: str, silent: str) -> st
     return job
 
 
-@pytest.mark.parametrize("silent", ["closed", "busy", "proxy"])
+@pytest.mark.parametrize("silent", ["closed", *long("busy", "proxy")])
 @pytest.mark.parametrize("service, asked", STOPS)
 def test_a_job_waits_for_a_service_that_stops_answering_and_gives_the_same_delivery(freight, service, asked, silent):
     request = freight.request(page=2)
@@ -46,7 +49,7 @@ def test_a_job_waits_for_a_service_that_stops_answering_and_gives_the_same_deliv
     assert done["answer"]["id"] == note["id"] and freight.flags(done["answer"]) == flags
 
 
-@pytest.mark.parametrize("walk", [WALK, AHEAD], ids=["one by one", "ahead"])
+@pytest.mark.parametrize("walk", [AHEAD, *long(WALK)], ids=["ahead", "one by one"])
 @pytest.mark.parametrize("service, asked", STOPS)
 def test_a_job_given_up_waits_in_the_queue_and_resumes_once_the_service_answers(stopped, service, asked, walk):
     freight = stopped.start(FREIGHT_RETRY_SECONDS="0.2")
@@ -84,8 +87,8 @@ def test_a_job_outlives_more_outages_than_stops_of_the_service(stopped):
     assert freight.ended(job)["state"] == "done"
 
 
-@pytest.mark.parametrize("service, operation", [("depot", "readContents"), ("depot", "getContent"),
-                                                ("depot", "readListing"), ("dock", "getFile")])
+@pytest.mark.parametrize("service, operation", [("depot", "readContents"), ("dock", "getFile"),
+                                                *long(("depot", "getContent"), ("depot", "readListing"))])
 def test_an_answer_cut_short_is_asked_again_and_never_taken_for_whole(freight, service, operation):
     earlier = freight.deliver(freight.request(read=6))
     request = freight.request(walk=AHEAD) if operation == "getContent" else \
@@ -134,3 +137,44 @@ def test_a_caller_learns_at_once_that_a_service_does_not_answer(freight, service
     with pytest.raises(Refusal, match=f"the {service} does not answer") as refused:
         freight.ask("POST", "/v1/jobs", freight.request())
     assert refused.value.code == "unavailable" and freight.ask("GET", "/v1/jobs") == []
+
+
+def test_an_answer_that_never_said_how_long_it_is_does_not_pass_for_whole(freight):
+    """Its connection closes halfway, which is also how such an answer ends when it is whole."""
+    freight.depot.endless.append("getContent")
+    note = freight.deliver(freight.request(walk=program("""
+        _, content = ask({"type": "depot", "call": "content", "args": {"text": "fox-1", "revision": 1}})
+        done(content=content.decode())
+    """)))
+    assert note["result"]["content"] == freight.depot.texts["fox-1"]
+    freight.wait_said("nothing says where its answer ends")
+
+
+def test_a_job_set_aside_for_long_runs_as_soon_as_a_service_that_was_down_is_back(stopped):
+    """What kept it was the service's silence, not what it asks: the time it was set aside does not stand."""
+    freight = stopped.start(FREIGHT_RETRY_SECONDS="0.2")
+    held = freight.depot.hold("findCredits")
+    job = freight.ask("POST", "/v1/jobs", freight.request())["id"]
+    assert held.reached.wait(60)
+    con = sqlite3.connect(freight.home / "queue.sqlite", timeout=60)
+    con.execute("UPDATE jobs SET waits = 9, progress = 1000000")  # it waited long already: ten minutes, the next time
+    con.commit()
+    con.close()
+    freight.depot.silent = "closed"
+    held.release.set()
+    freight.wait_said("no job runs")
+    freight.depot.silent = None
+    assert freight.ended(job, within=30)["state"] == "done"
+
+
+@pytest.mark.long
+def test_a_job_that_came_no_further_waits_less_for_a_service_that_refuses_it(stopped):
+    """Each time it is tried again it holds back the others: ten seconds, whatever the setting."""
+    freight = stopped.start(FREIGHT_RETRY_SECONDS="15")
+    said = json.dumps({"status": 500, "code": "internal", "detail": "no"}).encode()
+    freight.depot.raw["findCredits"] = (500, "application/problem+json", said)
+    job = freight.ask("POST", "/v1/jobs", freight.request())["id"]
+    freight.wait_said("asked again for 15 s")
+    freight.wait_said("asked again for 10 s")
+    freight.depot.raw.clear()
+    assert freight.ended(job)["state"] == "done"
