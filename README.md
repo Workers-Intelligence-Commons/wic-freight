@@ -12,7 +12,7 @@ exchange with the code are.
 
 ## What it needs
 
-- Linux. With Docker: Docker 25 or later, with Compose. Without Docker:
+- Linux. With Docker: its Compose plugin. Without Docker:
   [bubblewrap](https://github.com/containers/bubblewrap), the package
   `bubblewrap` of most distributions, and
   [uv](https://docs.astral.sh/uv/), which installs Python 3.14 when it is
@@ -33,7 +33,7 @@ chmod 600 .env
 
 ```sh
 docker compose up -d --wait
-docker compose exec freight freight token me > token
+(umask 077; docker compose exec freight freight token me > token)
 curl -i http://127.0.0.1:8002/v1/health
 ```
 
@@ -71,7 +71,7 @@ export FREIGHT_HOME="$HOME/freight/home" FREIGHT_TOKENS="$HOME/freight/tokens"
 mkdir -p "$HOME/freight"
 uv sync --locked --no-dev
 uv run --no-sync freight sandbox
-uv run --no-sync freight token me > token
+(umask 077; uv run --no-sync freight token me > token)
 uv run --no-sync freight serve
 ```
 
@@ -82,8 +82,9 @@ AppArmor profile [docs/freight.md](docs/freight.md#the-sandbox) names.
 ## A first request
 
 [examples/count.py](examples/count.py) counts the texts of each kind in the
-depot's latest snapshot. This makes a request of it, sends it, and waits for
-its delivery. `depot` is the address `DEPOT` gives, or the depot's name:
+depot's latest snapshot. This makes a request of it, sends it, asks where its
+job is, and reads the deliveries. In the request, `depot` is the address
+`DEPOT` gives, or the depot's name:
 
 ```sh
 python3 -c '
@@ -95,7 +96,8 @@ curl -s -H "Authorization: Bearer $(cat token)" "http://127.0.0.1:8002/v1/jobs?l
 curl -s http://127.0.0.1:8002/v1/deliveries
 ```
 
-The delivery's `files` say under which `key` the dock holds each one.
+The delivery is there once the job's `state` is `done`. Its `result` holds the
+counts, and its `files` say under which `key` the dock holds each file.
 
 The `freight` command does the same from a terminal. `FREIGHT` gives the
 service's address and `FREIGHT_TOKEN` the caller's token.
@@ -184,7 +186,7 @@ To put it back, on this machine or another, with the freight stopped:
 docker compose run --rm --no-deps -T --entrypoint tar freight -C /data -xz < freight-backup.tar.gz
 ```
 
-Without Docker, copy the folders `FREIGHT_HOME` and the file
+Without Docker, copy the folder `FREIGHT_HOME` and the file
 `FREIGHT_TOKENS` in the same way.
 
 ### Update

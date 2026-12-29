@@ -13,8 +13,8 @@ itself.
 
 It is a service of its own: it shares nothing with the depot and the dock
 but their OpenAPI descriptions, and reads and writes both over HTTP, as if
-they were far away. Import no code of theirs, of WPT or of a shared helper
-package, tests included. `openapi.yaml` is the freight's contract with its
+they were far away. Import no code of theirs, of a caller or of a shared
+helper package, and name no caller, tests included. `openapi.yaml` is the freight's contract with its
 callers: change it and the service together, never one alone.
 
 The code it runs talks to it through one standard API, JSON over stdio,
@@ -59,7 +59,10 @@ indexes.
 The code it runs is not trusted:
 
 - it always runs in a sandbox, without network and with the system read
-  only, within limits on memory and time;
+  only. What it may take is bounded for all its processes together. A limit
+  this machine cannot hold is said when the service starts;
+- everything it sends is hostile: a message of any shape fails its own job,
+  and neither stops the service nor holds back the jobs behind it;
 - a request is taken only from a caller whose token the freight knows. A
   new route that runs code, or tells of the work of another, needs one;
 - the code finds Python's own library, the files its request sends and the
@@ -69,7 +72,7 @@ The code it runs is not trusted:
   the depot.
 
 The same code on the same snapshot gives the same result: a job's key
-covers everything that decides it. A request that uses nothing new keeps the
+covers everything that decides it, but for what `docs/freight.md` names. A request that uses nothing new keeps the
 key it had: test a change to the key against one worked out before it.
 
 ## Checking a change
@@ -78,3 +81,10 @@ Run the tests in an environment that holds the freight and its declared
 dependencies alone. They start the service and call it over HTTP, between
 stand-ins that check every request against the copied descriptions. Give a
 stand-in what a new test needs of the depot or the dock, never their code.
+
+A protection has a test that fails without it: remove the protection, and see
+the test fail. When another protection hides it, test it by itself.
+
+`pytest` leaves out the tests marked `long`. After a change to the sandbox, the
+limits or the container, also run `docker/test.sh`: the sandbox has other
+means in a container.

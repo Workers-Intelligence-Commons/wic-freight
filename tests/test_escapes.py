@@ -305,3 +305,25 @@ def test_the_sandbox_lets_no_namespace_be_made_even_without_its_filter():
     box = sandbox.chosen(sandbox.BWRAP)
     box.filter = None
     assert sandbox.check(box) == "confined"
+
+
+# run as root of a user namespace, where bwrap would leave the program every capability
+AS_ROOT = '''
+import json, os
+from freight import sandbox
+
+box = sandbox.chosen(sandbox.BWRAP)
+code = "print([one.split()[1] for one in open('/proc/self/status') if one.startswith('Cap')])"
+running = sandbox.start(box, [sandbox.python(), "-I", "-S", "-c", code], [])
+print(json.dumps([os.getuid(), running.process.communicate()[0].decode()]))
+running.close()
+'''
+
+
+def test_the_program_has_no_capability_even_where_the_service_runs_as_root():
+    if subprocess.run(["unshare", "-Ur", "true"], capture_output=True).returncode:
+        pytest.skip("this machine lets no user be root of a namespace")
+    ran = subprocess.run(["unshare", "-Ur", sys.executable, "-c", AS_ROOT], capture_output=True, text=True,
+                         timeout=LONGEST)
+    user, capabilities = json.loads(ran.stdout or f'["{ran.returncode}", {json.dumps(ran.stderr)}]')
+    assert (user, capabilities.strip()) == (0, str(["0" * 16] * 5))
