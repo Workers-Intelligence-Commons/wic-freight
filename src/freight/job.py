@@ -269,13 +269,13 @@ class Cancelled(Exception):
 
 class Job:
     """One request run, as the module says. depot: the depot the job reads; dock: the dock it delivers on; work: its
-    local folder; run: the job's own name, under which it writes on the dock; resume: whether a former run of the same job may have left its journal there; since: the erasure
-    mark of the depot the queue saw before the job (None: none looked for after); box: the sandbox the code runs in
-    (None: the one the settings name, freight.sandbox.configured); readers: how many threads read the content the
-    code asks ahead (None: as the settings say, freight.readers.count); most: what the job may take; noting: what
-    is entered to change the notes of deliveries, so that no other process changes one at the same time;
-    may_deliver: asked once, right before the delivery note is written, whether the job may write it: Cancelled when
-    it may not."""
+    local folder; run: the job's own name, under which it writes on the dock; resume: whether a former run of the same
+    job may have left its journal there; since: the erasure mark of the depot the queue saw before the job (None: none
+    looked for after); box: the sandbox the code runs in (None: the one the settings name, freight.sandbox.configured);
+    readers: how many threads read the content the code asks ahead (None: as the settings say, freight.readers.count);
+    most: what the job may take; noting: what is entered to change the notes of deliveries, so that no other process
+    changes one at the same time; may_deliver: asked once, right before the delivery note is written, whether the job
+    may write it: Cancelled when it may not."""
 
     def __init__(self, request: dict, depot: Depot, dock: Dock, work: Path, run: str = "", *, resume: bool = False,
                  since: int | None = None, log=say, box=None, readers: int | None = None, may_deliver=lambda: True,

@@ -68,11 +68,14 @@ def test_what_becomes_of_one_freight_takes_nothing_from_the_delivery_of_the_othe
         its_hold.release.set()
     else:
         its_hold.release.set()
-        whole(freight, other.ended(its)["answer"])
+        first = other.ended(its)["answer"]
+        whole(freight, first)
     my_hold.release.set()
     note = freight.ended(mine)["answer"]
     whole(freight, note)
     assert freight.dock.note(note["key"]) == note
+    if fate == "delivers first":  # its delivery is the job's, and nothing of the job's own is left
+        assert note == first and not [one for one in freight.dock.files if mine in one]
     if fate == "killed":
         found = other.start().ended(its)
         assert found["state"] == "done" and found["answer"] == note
@@ -112,15 +115,20 @@ def test_both_notes_written_at_the_same_moment_leave_two_whole_deliveries(freigh
     nothing_left(freight, notes[0])
 
 
-def test_an_erasure_applied_while_the_other_writes_its_note_is_in_it(freight, other):
-    """The other freight's check finds the record of a run whose note is not there yet, and deletes its files."""
+@pytest.mark.parametrize("when", ["before the job", "since the job began"])
+def test_an_erasure_applied_while_the_other_writes_its_note_is_in_it(freight, other, when):
+    """The other freight's check finds the record of a run whose note is not there yet, and deletes its files. It may
+    be late, and apply an erasure the job's own freight had seen before the job."""
     request = freight.request(walk=TWO_FILES)
+    if when == "before the job":
+        freight.depot.erase("fox-1")
     mine, my_hold = begun(freight, request)
     given, checked = freight.dock.putRecord, []
 
     def slow(body, key):
         if key.endswith("delivery.json") and not checked:
-            freight.depot.erase("fox-1")
+            if when != "before the job":
+                freight.depot.erase("fox-1")
             checked.append(other.ask("POST", "/v1/erasure-checks"))
         return given(body, key=key)
     freight.dock.putRecord = slow
