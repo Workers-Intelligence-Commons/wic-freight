@@ -4,6 +4,7 @@ runs."""
 import pytest
 
 from hostile import program
+from running import LONGEST
 
 ENDS = {
     "a length no memory holds": 'os.write(1, b\'{"type": "write", "path": "x", "bytes": 1000000000000000000}\\n\')',
@@ -42,6 +43,40 @@ def test_a_malformed_message_fails_its_job_with_a_reason_and_the_next_one_runs(f
     assert str(freight.home) not in found["problem"]  # nothing of the machine in what a caller reads
     assert "job's process ended" not in found["problem"]  # the freight said why, it did not break
     freight.deliver(freight.request(read=1))
+
+
+def test_a_message_that_carries_too_much_ends_its_job_before_its_bytes_come(freight):
+    walk = program("""
+        import time
+        os.write(1, b'{"type": "write", "path": "x", "bytes": 1000000001}\\n')
+        time.sleep(600)
+    """)
+    found = freight.run(freight.request(walk=walk), within=30)
+    assert found["state"] == "failed" and "more than 1,000,000,000 bytes" in found["problem"]
+
+
+def test_a_job_whose_message_the_machine_cannot_keep_ends_with_a_reason_too(freight):
+    """A folder that takes no file any more: whatever breaks while a message is read, the job never waits for ever."""
+    held = freight.depot.hold("getListingSize")
+    job = freight.ask("POST", "/v1/jobs", freight.request(walk=program("""
+        ask({"type": "depot", "call": "listing_size", "args": {}})
+        say({"type": "write", "path": "x"}, b"x" * (100 << 20))
+        import time
+        time.sleep(600)
+    """)))["id"]
+    assert held.reached.wait(LONGEST)
+    folders = [one for one in (freight.home / "work").rglob("*") if one.is_dir()]
+    try:
+        for one in folders:
+            one.chmod(0o500)
+        held.release.set()
+        found = freight.ended(job, within=30)
+    finally:
+        for one in folders:
+            if one.exists():
+                one.chmod(0o700)
+    assert found["state"] == "failed" and found["problem"]
+    freight.deliver(freight.request(read=2))
 
 
 def test_a_damaged_text_an_honest_program_logs_fails_nothing(freight):
