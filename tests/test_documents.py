@@ -50,6 +50,8 @@ def test_the_container_is_given_what_the_document_says_and_no_more():
     added = [one for one in json.loads(read("docker/seccomp.json"))["syscalls"]
              if "added by the freight" in one.get("comment", "")]
     assert [one["names"] for one in added] == [["clone", "mount", "pivot_root", "sethostname", "umount2", "unshare"]]
+    for one in services.values():  # Docker keeps a container's whole output unless it is told otherwise
+        assert one["logging"] == {"driver": "json-file", "options": {"max-size": "10m", "max-file": "5"}}
     document = read("docs/freight.md")
     assert all(f"`{name}`" in document for name in added[0]["names"])
 
