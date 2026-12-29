@@ -13,6 +13,14 @@ pytestmark = pytest.mark.usefixtures("confined")
 
 
 @pytest.fixture
+def freight(lasting):
+    """One service for all: what one test sends it, the next one finds it alive after."""
+    lasting.depot.asked.clear()
+    lasting.dock.asked.clear()
+    return lasting
+
+
+@pytest.fixture
 def confined(freight):
     if not freight.bwrap:
         pytest.skip("bwrap does not confine a program on this machine")
@@ -93,7 +101,9 @@ def test_nothing_outside_its_own_memory_folders_may_be_written(freight):
             open(one + "/kept", "w").write("x")
         done(wrote=wrote)
     ''', installed=[one for one in __import__("sys").path if one.endswith("site-packages")])
-    assert found["wrote"] == []
+    # a home that lies in /tmp: the folders above its work are made in the /tmp only the program sees
+    assert [one for one in found["wrote"] if not one.startswith("/tmp/")] == []
+    assert not list(freight.folder.rglob("written"))
 
 
 def test_the_program_makes_no_namespace_and_mounts_nothing(freight):

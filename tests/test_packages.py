@@ -189,6 +189,7 @@ def test_a_wheel_that_grows_past_the_limit_is_refused_whatever_size_it_says(stop
     freight.deliver(freight.request(walk=IMPORTS, packages=halves[:1], imports=["a"]))
 
 
+@pytest.mark.long
 def test_a_wheel_of_too_many_files_is_refused(freight):
     data = _packed(lambda held: [held.writestr(zipfile.ZipInfo(f"m/{at}"), "") for at in range(200_001)])
     done = freight.run(freight.request(walk=IMPORTS, packages=sent(freight, a=data), imports=["a"]))

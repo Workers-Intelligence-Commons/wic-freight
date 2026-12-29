@@ -1,0 +1,10 @@
+# Added to compose.yaml for a dock run by its own compose file on this machine (README.md, "A depot or a dock on the
+# same machine"): the freight joins its network, and reaches it at http://dock:8001.
+services:
+  freight:
+    networks: [default, dock]
+
+networks:
+  dock:
+    external: true
+    name: ${DOCK_NETWORK:-wic-dock}

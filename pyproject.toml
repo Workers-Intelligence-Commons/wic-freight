@@ -27,7 +27,8 @@ module-name = ["freight", "freight_app"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--import-mode=importlib"
+addopts = "--import-mode=importlib --strict-markers -m 'not long'"
+markers = ["long: takes long, run by the CI and when asked (-m 'long or not long')"]
 pythonpath = ["tests"]  # the modules conftest.py and the tests share
 
 [build-system]

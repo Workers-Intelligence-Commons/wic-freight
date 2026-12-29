@@ -1,10 +1,10 @@
 """The fixtures of the freight's tests: a freight between its two stand-ins
 (running.py, stand_ins.py), its depot holding one snapshot. The tests run in
 the sandbox the machine offers: bwrap where it confines a program, else
-none."""
+none. Those marked `long` run when asked: pytest -m "long or not long"."""
 
-# Known fault: three of these tests failed on Windows while they passed on Linux, and which ones was not recorded.
-# A fix starts by running them there
+from contextlib import contextmanager
+
 import pytest
 
 from freight import sandbox as sandboxes
@@ -21,19 +21,34 @@ def bwrap_confines() -> bool:
         return False
 
 
-@pytest.fixture
-def stopped(tmp_path, bwrap_confines):
+@contextmanager
+def between(folder, bwrap_confines: bool):
     """A freight not started yet, its depot holding one snapshot of 6 plain texts (texts, their ids)."""
-    freight = Freight(tmp_path, sandboxes.BWRAP if bwrap_confines else sandboxes.NONE)
+    freight = Freight(folder, sandboxes.BWRAP if bwrap_confines else sandboxes.NONE)
     freight.bwrap = bwrap_confines
     freight.texts = freight.depot.add(*(f"story {n}: the fox ran. " * (2 + n) for n in range(6)))
     freight.snapshot = freight.depot.snapshot()
-    yield freight
-    freight.close()
+    try:
+        yield freight
+    finally:
+        freight.close()
     assert freight.depot.faults + freight.dock.faults == []
+
+
+@pytest.fixture
+def stopped(tmp_path, bwrap_confines):
+    with between(tmp_path, bwrap_confines) as freight:
+        yield freight
 
 
 @pytest.fixture
 def freight(stopped):
     """The same, started."""
     return stopped.start()
+
+
+@pytest.fixture(scope="module")
+def lasting(tmp_path_factory, bwrap_confines):
+    """One started for every test of a module, which each leaves as it was: a service that answers the next one."""
+    with between(tmp_path_factory.mktemp("lasting"), bwrap_confines) as freight:
+        yield freight.start()

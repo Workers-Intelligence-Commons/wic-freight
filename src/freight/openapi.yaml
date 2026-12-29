@@ -300,7 +300,7 @@ components:
           type: object
           description: "Python files, each by its relative path, 8 MiB at most in all"
           additionalProperties: {type: string}
-        entry: {type: string, description: "The function to run, which takes no argument, as `module:function`", examples: ["wpt_corpus.build:corpus"]}
+        entry: {type: string, description: "The function to run, which takes no argument, as `module:function`", examples: ["stories.count:main"]}
         packages:
           type: array
           description: |

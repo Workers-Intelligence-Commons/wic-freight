@@ -22,6 +22,14 @@ HOST = b"Host: freight\r\n"
 MIB = 1 << 20
 
 
+@pytest.fixture
+def freight(lasting):
+    """One service for all: what one test sends it, the next one finds it alive after."""
+    lasting.depot.asked.clear()
+    lasting.dock.asked.clear()
+    return lasting
+
+
 class Line:
     """A connection to the service, on which bytes are sent as they are."""
 
@@ -280,10 +288,10 @@ def test_callers_that_send_nothing_hold_no_more_than_their_connections(stopped):
 
 
 def test_many_callers_at_once_are_all_answered(freight):
-    request = freight.request(read=1)
+    request, known = freight.request(read=1), freight.ask("GET", "/v1/jobs")
     with ThreadPoolExecutor(60) as pool:
         found = list(pool.map(lambda _: freight.ask("GET", "/v1/jobs"), range(300)))
-        assert found == [[]] * 300
+        assert found == [known] * 300
         keys = {one["key"] for one in pool.map(lambda _: freight.ask("POST", "/v1/resolve", request), range(60))}
     assert len(keys) == 1
 
@@ -319,13 +327,14 @@ def test_large_requests_at_once_take_little_memory(freight):
 
 
 def test_a_caller_that_leaves_costs_nothing(freight):
+    known = freight.ask("GET", "/v1/jobs")
     for sent in (b"GET /v1/jobs HTTP/1.1\r\n" + BEARER + b"\r\n",
                  b"POST /v1/jobs HTTP/1.1\r\n" + BEARER + b"Content-Length: 9999\r\n\r\n{"):
         for _ in range(40):
             with Line(freight) as line:
                 line.send(sent)
     alive(freight)
-    assert freight.ask("GET", "/v1/jobs") == []
+    assert freight.ask("GET", "/v1/jobs") == known
 
 
 KEYS = ["../../etc/passwd", "..%2f..%2fetc%2fpasswd", "a" * 64, "A" * 64, "0" * 63, "0" * 65, "%00", "0" * 63 + "%0a",

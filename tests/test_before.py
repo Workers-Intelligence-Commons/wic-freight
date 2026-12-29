@@ -112,5 +112,6 @@ def test_a_queue_opened_by_many_processes_at_once_is_upgraded_once(tmp_path):
     con.executescript((BEFORE / "queue.sql").read_text(encoding="utf-8"))
     con.close()
     look = "import sys; from freight import jobs; print(len(jobs.Queue(sys.argv[1]).listed()))"
-    opening = [subprocess.Popen([sys.executable, "-c", look, home], stdout=subprocess.PIPE) for _ in range(8)]
-    assert [one.communicate(timeout=60)[0].strip() for one in opening] == [b"2"] * 8
+    opening = [subprocess.Popen([sys.executable, "-c", look, home], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+               for _ in range(20)]
+    assert [one.communicate(timeout=60)[0].strip() for one in opening] == [b"2"] * 20

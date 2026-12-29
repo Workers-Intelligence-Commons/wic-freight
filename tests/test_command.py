@@ -71,11 +71,14 @@ def test_a_token_given_works_at_once_and_one_taken_away_no_longer(freight):
     assert code == 1 and "names no caller grace" in said
 
 
-def test_the_first_token_makes_the_file_for_its_user_alone(stopped):
+def test_the_first_token_makes_the_file_for_its_user_alone_while_the_service_runs(stopped):
     file = stopped.folder / "fresh"
+    stopped.start(FREIGHT_TOKENS=str(file))
+    assert "no caller has a token" in stopped.said
+    with pytest.raises(Refusal, match="needs a token"):
+        stopped.ask("GET", "/v1/jobs")
     token = called(stopped, "token", "ada", FREIGHT_TOKENS=str(file))[1].strip()
     assert file.stat().st_mode & 0o777 == 0o600
-    stopped.start(FREIGHT_TOKENS=str(file))
     assert stopped.ask("GET", "/v1/jobs", token=token) == []
     for name in ("two words", "#ada", "", "a\nb"):
         code, said = called(stopped, "token", name, FREIGHT_TOKENS=str(file))

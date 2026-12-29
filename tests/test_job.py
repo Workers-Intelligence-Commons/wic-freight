@@ -132,6 +132,7 @@ def test_a_service_stopped_as_its_administrator_does_resumes_its_job_when_it_sta
     assert freight.ended(job)["state"] == "done"
 
 
+@pytest.mark.long
 def test_a_job_the_service_was_stopped_under_too_often_fails(freight):
     job = freight.ask("POST", "/v1/jobs", freight.request())["id"]
     for _ in range(4):

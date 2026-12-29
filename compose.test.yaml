@@ -1,0 +1,16 @@
+# The tests in a container with the settings of the service's, so that they show the code of a request is confined
+# there too: docker/test.sh
+name: freight-tests
+
+services:
+  tests:
+    extends: {file: compose.yaml, service: freight}
+    build: {context: ., target: test}
+    image: wic-freight-tests:0.1.0
+    restart: "no"
+    networks: !reset null
+    ports: !reset []
+    volumes: !reset []
+    environment: !reset {}
+    command: ["-q", "tests/test_escapes.py", "tests/test_hostile_messages.py", "tests/test_limits.py",
+              "tests/test_packages.py", "tests/test_job.py"]

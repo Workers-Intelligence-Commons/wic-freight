@@ -59,6 +59,7 @@ RESTARTS = 3  # kills in a row a running job lives through without coming furthe
 ASIDE, LONGEST = 2.0, 600.0  # seconds a job the services refuse is set aside, first and at most
 SAID = 16 << 10  # characters of a problem kept
 LISTED = 64 << 20  # bytes of the notes of ended jobs past which a listing ends
+BUSY = 60.0  # seconds a write waits for that of another process
 KEPT = 1000  # jobs that ended the queue keeps; the older ones go
 OPEN = ("queued", "running")
 ENDED = ("done", "refused", "failed", "cancelled")
@@ -135,11 +136,10 @@ def connected(home: Path, write: bool = False):
     write, one transaction that holds the file's write lock from its start.
     Unsafe when another user may write the home or the file (guarded)."""
     guarded(home)
-    con = sqlite3.connect(home / "queue.sqlite", timeout=60, isolation_level=None)
+    con = sqlite3.connect(home / "queue.sqlite", timeout=BUSY, isolation_level=None)
     try:
         con.row_factory = sqlite3.Row
-        con.execute("PRAGMA journal_mode = WAL")
-        con.execute("PRAGMA busy_timeout = 60000")
+        _write_ahead(con)
         if con.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
             _upgrade(con)
         if write:
@@ -154,6 +154,20 @@ def connected(home: Path, write: bool = False):
             yield con
     finally:
         con.close()
+
+
+def _write_ahead(con):
+    """Have the file written through its log. SQLite does not wait for another process that does the same at that
+    moment, whatever the timeout says: asked again until it can."""
+    until = time.monotonic() + BUSY
+    while True:
+        try:
+            con.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY or time.monotonic() > until:
+                raise
+        time.sleep(0.01)
 
 
 def _upgrade(con):
@@ -218,7 +232,7 @@ class Queue:
             pass
         # one connection stays open, so that the files SQLite works with stay too: a disk that filled since has no
         # room to make them again, and the queue could then not even be read
-        self._open = sqlite3.connect(self.home / "queue.sqlite", timeout=60, isolation_level=None,
+        self._open = sqlite3.connect(self.home / "queue.sqlite", timeout=BUSY, isolation_level=None,
                                      check_same_thread=False)
         self._open.execute("SELECT count(*) FROM jobs").fetchone()
 

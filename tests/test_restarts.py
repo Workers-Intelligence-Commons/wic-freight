@@ -72,7 +72,8 @@ CUTS = [("dock", "putFile", at) for at in (1, 2, 3, 4)] + [("dock", "putRecord",
 
 @pytest.mark.parametrize("stored", [False, True], ids=["before", "after"])
 @pytest.mark.parametrize("service, operation, at", CUTS)
-@pytest.mark.parametrize("how", [signal.SIGKILL, signal.SIGTERM], ids=["killed", "stopped"])
+@pytest.mark.parametrize("how", [signal.SIGKILL, pytest.param(signal.SIGTERM, marks=pytest.mark.long)],
+                         ids=["killed", "stopped"])
 def test_a_cut_at_any_write_gives_the_same_delivery(stopped, service, operation, at, stored, how):
     freight = stopped.start()
     request = freight.request(read=3)
@@ -171,6 +172,7 @@ def test_a_process_of_a_job_killed_once_costs_nothing(freight):
     assert (found["state"], found["restarts"]) == ("done", 1), found["problem"]
 
 
+@pytest.mark.long
 def test_stopping_the_service_many_times_never_counts_against_a_job(freight):
     held = freight.depot.hold("findCredits")
     job = freight.ask("POST", "/v1/jobs", freight.request())["id"]
@@ -252,6 +254,7 @@ def test_a_depot_that_answers_otherwise_to_a_resumed_job_fails_it(freight):
     assert found["state"] == "failed" and "changed since the job stopped" in found["problem"]
 
 
+@pytest.mark.long
 def test_a_journal_the_machine_cut_anywhere_is_taken_up(freight):
     """A machine that loses its power leaves a record in part, or zeros."""
     request = freight.request()

@@ -107,7 +107,7 @@ def test_a_freight_without_a_sandbox_says_so_and_queues_nothing(stopped):
     ("DOCK", "file:///home/ada/dock", "DOCK names a running dock service by its http:// or https:// address"),
     ("DOCK", "s3://bucket/prefix", "set DOCK to its address"),
     ("DEPOT", "", "DEPOT is not set"), ("DOCK_TOKEN", "", "DOCK_TOKEN is not set"),
-    ("FREIGHT_TOKENS", "", "FREIGHT_TOKENS is not set"), ("FREIGHT_TOKENS", "none", "cannot be read"),
+    ("FREIGHT_TOKENS", "", "FREIGHT_TOKENS is not set"), ("FREIGHT_TOKENS", ".", "cannot be read"),
     ("FREIGHT_HOME", "", "FREIGHT_HOME is not set"), ("FREIGHT_READERS", "two", "FREIGHT_READERS is a whole number"),
     ("FREIGHT_MEMORY", "8G", "FREIGHT_MEMORY is a whole number"),
     ("FREIGHT_RETRY_SECONDS", "-1", "FREIGHT_RETRY_SECONDS is a number of seconds"),
@@ -118,8 +118,8 @@ def test_the_service_does_not_start_with_a_setting_it_cannot_use_and_says_what_t
     assert process.returncode == 1 and said in printed and "listening" not in printed
 
 
-@pytest.mark.parametrize("line, mode, said", [("wpt the-token-itself", 0o600, "line 1"),
-                                              ("wpt " + "a" * 64, 0o666, "may be written by one")])
+@pytest.mark.parametrize("line, mode, said", [("ada the-token-itself", 0o600, "line 1"),
+                                              ("ada " + "a" * 64, 0o666, "may be written by one")])
 def test_a_tokens_file_the_freight_cannot_trust_is_refused_and_never_repeated(stopped, line, mode, said):
     stopped.tokens.write_text(line + "\n")
     stopped.tokens.chmod(mode)

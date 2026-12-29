@@ -1,0 +1,4 @@
+# HTTPS for the domain name DOMAIN gives, in front of the freight. Caddy sends http:// to https:// by itself.
+{$DOMAIN} {
+	reverse_proxy freight:8002
+}

@@ -1,0 +1,69 @@
+# The freight alone (README.md, "With Docker"). The depot and the dock are addresses in .env.
+name: freight
+
+services:
+  freight:
+    build: {context: ., target: service}
+    image: wic-freight:0.1.0
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    ports: ["${FREIGHT_BIND:-127.0.0.1}:${FREIGHT_PORT:-8002}:8002"]
+    volumes: ["data:/data"]
+    environment:
+      DEPOT: ${DEPOT:?the address of the depot, in .env}
+      DOCK: ${DOCK:?the address of the dock, in .env}
+      DOCK_TOKEN: ${DOCK_TOKEN:?the token the dock knows the freight by, in .env}
+      DEPOT_URL: ${DEPOT_URL:-}
+      FREIGHT_RETRY_SECONDS: ${FREIGHT_RETRY_SECONDS:-}
+      FREIGHT_READERS: ${FREIGHT_READERS:-}
+      FREIGHT_MEMORY: ${FREIGHT_MEMORY:-}
+      FREIGHT_PROCESSES: ${FREIGHT_PROCESSES:-}
+      FREIGHT_CPU_SECONDS: ${FREIGHT_CPU_SECONDS:-}
+      FREIGHT_JOB_SECONDS: ${FREIGHT_JOB_SECONDS:-}
+      FREIGHT_WRITTEN_BYTES: ${FREIGHT_WRITTEN_BYTES:-}
+      FREIGHT_PACKAGES_BYTES: ${FREIGHT_PACKAGES_BYTES:-}
+      FREIGHT_SPARE_BYTES: ${FREIGHT_SPARE_BYTES:-}
+      FREIGHT_QUEUED: ${FREIGHT_QUEUED:-}
+      FREIGHT_CONNECTIONS: ${FREIGHT_CONNECTIONS:-}
+      FREIGHT_REQUEST_SECONDS: ${FREIGHT_REQUEST_SECONDS:-}
+    # What the container may do. docs/freight.md, "In a container", says what each line opens or closes
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./docker/seccomp.json
+      - systempaths=unconfined
+      - apparmor=unconfined
+    mem_limit: ${FREIGHT_CONTAINER_MEMORY:-0}
+    pids_limit: ${FREIGHT_CONTAINER_PROCESSES:-8192}
+
+  # HTTPS for DOMAIN, with a certificate Caddy asks for and renews: docker compose --profile https up -d
+  # Without DOMAIN, it answers for localhost, with a certificate of its own that no other machine trusts
+  https:
+    profiles: [https]
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    depends_on: {freight: {condition: service_healthy}}
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443", "${HTTPS_PORT:-443}:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    read_only: true
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:
+  certificates:
+  caddy:
+
+networks:
+  # a program of another compose file on this machine joins it, and asks http://freight:8002
+  default:
+    name: ${FREIGHT_NETWORK:-wic-freight}

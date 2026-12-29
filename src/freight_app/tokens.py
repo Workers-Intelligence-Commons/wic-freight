@@ -1,6 +1,7 @@
 """Who may ask for work: the tokens of the file FREIGHT_TOKENS names, one a
 line, the name of the caller then the SHA-256 of its token. The file is
-read at each request, so a token added or removed counts at once. No token
+read at each request, so a token added or removed counts at once; without it,
+nobody may. No token
 and no part of one is ever printed.
 
     Tokens(path).caller(authorization)   the name of the caller an Authorization header names, None for no token known
@@ -29,11 +30,17 @@ class Tokens:
         self.path = Path(path)
         self._read()  # a wrong file is told of when the service starts
 
+    def none(self) -> bool:
+        """Whether no caller has a token."""
+        return not self._read()
+
     def _read(self) -> dict[str, str]:
         """{name: SHA-256 of its token}."""
         try:
             with open(self.path, encoding="utf-8") as held:
                 about, lines = os.fstat(held.fileno()), held.read().splitlines()
+        except FileNotFoundError:
+            return {}
         except (OSError, UnicodeDecodeError) as error:
             raise TokensWrong(f"the tokens file {self.path} cannot be read: {type(error).__name__}") from None
         if hasattr(os, "getuid") and (about.st_uid not in (os.getuid(), 0)

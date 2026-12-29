@@ -105,7 +105,11 @@ def serve(host: str, port: int) -> int:
     if in_clear(host):
         say(f"listening on {host}, the freight answers without encryption: what is in front of it speaks https "
             "(README.md, \"On a server\"), or a caller's token can be read on the way", WARNING)
-    server = listening(Service(settings), Tokens(needed("FREIGHT_TOKENS")), host, port)
+    tokens = Tokens(needed("FREIGHT_TOKENS"))
+    if tokens.none():
+        say("no caller has a token, so nobody may ask for work: `freight token NAME` gives one, which works at once",
+            WARNING)
+    server = listening(Service(settings), tokens, host, port)
     runner, stop, broken = Runner(settings), threading.Event(), []
 
     def run():

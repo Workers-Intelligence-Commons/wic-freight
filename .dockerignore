@@ -1,0 +1,15 @@
+# only what is named here enters an image: no .env, no history
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!openapi.yaml
+!src
+!tests
+!docker
+!compose.yaml
+!Dockerfile
+!.env.example
+**/__pycache__
+!compose.test.yaml

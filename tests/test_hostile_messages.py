@@ -27,6 +27,14 @@ ENDS = {
 }
 
 
+@pytest.fixture
+def freight(lasting):
+    """One service for all: what one test sends it, the next one finds it alive after."""
+    lasting.depot.asked.clear()
+    lasting.dock.asked.clear()
+    return lasting
+
+
 @pytest.mark.parametrize("body", ENDS.values(), ids=ENDS)
 def test_a_malformed_message_fails_its_job_with_a_reason_and_the_next_one_runs(freight, body):
     found = freight.run(freight.request(walk=program(body)), within=30)

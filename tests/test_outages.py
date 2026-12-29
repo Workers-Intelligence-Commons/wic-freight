@@ -64,6 +64,7 @@ def test_a_job_given_up_waits_in_the_queue_and_resumes_once_the_service_answers(
     assert done["answer"]["id"] == note["id"] and freight.flags(done["answer"]) == flags
 
 
+@pytest.mark.long
 def test_a_job_outlives_more_outages_than_stops_of_the_service(stopped):
     freight = stopped.start(FREIGHT_RETRY_SECONDS="0")
     job = stopped_under(freight, freight.request(), "depot", "readListing", "closed")
