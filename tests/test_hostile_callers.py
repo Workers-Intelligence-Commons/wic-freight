@@ -7,7 +7,7 @@ import random
 import socket
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -324,6 +324,18 @@ def test_large_requests_at_once_take_little_memory(freight):
         assert set(pool.map(ask, range(10))) <= {"refused", "invalid"}
     about = dict(line.split(":\t", 1) for line in Path(f"/proc/{freight.process.pid}/status").read_text().splitlines())
     assert int(about["VmHWM"].split()[0]) << 10 < 900 * MIB
+
+
+def test_a_body_waits_for_its_turn_while_others_take_all_the_room(freight):
+    opening = b"POST /v1/jobs HTTP/1.1\r\nHost: f\r\n" + BEARER
+    with ThreadPoolExecutor(1) as pool, Line(freight) as one, Line(freight) as other:
+        for line in (one, other):
+            line.send(opening + b"Content-Length: %d\r\n\r\n{" % (64 * MIB))
+        freight.ask("GET", "/v1/jobs")  # a request without a body passes
+        third = pool.submit(freight.ask, "POST", "/v1/resolve", freight.request())
+        assert not wait([third], timeout=2).done
+        one.__exit__()
+        assert third.result(LONGEST)["key"]
 
 
 def test_a_caller_that_leaves_costs_nothing(freight):

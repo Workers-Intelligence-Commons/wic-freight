@@ -210,7 +210,10 @@ def test_a_second_signal_does_not_cut_the_stop_short(freight):
     held = freight.depot.hold("findCredits")
     job = freight.ask("POST", "/v1/jobs", freight.request())["id"]
     assert held.reached.wait(LONGEST)
-    for _ in range(20):
+    freight.process.send_signal(signal.SIGTERM)
+    freight.wait_said("stopping")
+    until = time.monotonic() + LONGEST
+    while freight.process.poll() is None and time.monotonic() < until:  # one at each moment of the stop
         freight.process.send_signal(signal.SIGTERM)
     assert freight.stop() == 0
     held.release.set()

@@ -84,6 +84,18 @@ def test_a_disk_full_to_the_last_byte_stops_nothing_for_good(small):
     wait_for(lambda: not list((seen(freight) / "work").iterdir()), "removed its work folder")
 
 
+def test_a_service_at_rest_whose_disk_fills_still_tells_its_jobs(small):
+    """SQLite has files to make when a queue nobody holds is opened, and the disk has no room for them."""
+    freight = small.start(FREIGHT_SPARE_BYTES="1")
+    note = freight.deliver(freight.request(read=1))
+    known = freight.ask("GET", "/v1/jobs")
+    filler = fill(freight, 0)
+    for _ in range(3):
+        assert freight.ask("GET", "/v1/jobs") == known
+    filler.unlink()
+    assert freight.deliver(freight.request(read=1))["id"] == note["id"]
+
+
 def test_a_service_whose_disk_is_full_still_stops_cleanly(small):
     freight = small.start(FREIGHT_SPARE_BYTES="1")
     held = freight.depot.hold("findCredits")
