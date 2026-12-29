@@ -63,7 +63,8 @@ class Freight:
         """The freight command started with those settings, in a folder without a settings file."""
         around = self.inside if argv[0] == "serve" else []
         return subprocess.Popen([*around, sys.executable, "-m", "freight_app", *argv], cwd=self.folder, text=True,
-                                env={**self.environ, **settings}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                env={**self.environ, **settings}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                start_new_session=True)
 
     def start(self, **settings):
         self.process, started = self.command("serve", "--port", "0", **settings), threading.Event()
@@ -86,9 +87,14 @@ class Freight:
         """Stop the service, as its administrator does or, with SIGKILL, as a crash does: its exit code."""
         self.process.send_signal(how)
         ended = self.process.wait(LONGEST)
-        self._follower.join(LONGEST)
+        self._follower.join(10)
+        outlived = self._follower.is_alive()  # what the service prints to is open in a process it left
+        if outlived:
+            os.killpg(self.process.pid, signal.SIGKILL)
+            self._follower.join(LONGEST)
         self.process.stdout.close()
         self.process = None
+        assert not outlived, "a process of the service outlived it"
         return ended
 
     def close(self):
