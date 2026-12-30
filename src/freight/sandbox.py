@@ -277,9 +277,12 @@ class Running:
         """End the program and those it started that are still under it."""
         if self.process.poll() is None:
             if self._alone:  # bwrap takes those it holds with it; without one, the program's group is all there is
-                os.killpg(self.process.pid, 9)
-            else:
-                self.process.kill()
+                try:
+                    os.killpg(self.process.pid, 9)
+                    return
+                except ProcessLookupError:  # it leads no group yet, or another thread has just seen it end
+                    pass
+            self.process.kill()
 
     def why(self) -> str | None:
         return self.bounds and self.bounds.why()
