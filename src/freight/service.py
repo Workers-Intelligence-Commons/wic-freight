@@ -11,8 +11,7 @@ that one does not answer.
         deliveries(after, limit), delivery(key), reads(key, after, limit)
         check()                       the erasures since the last check applied
     Invalid, NotFound                 what a call refuses, beside Refused, freight.jobs' Busy, Ended, NoJob and
-                                      QueueFull, SandboxUnavailable, freight.versions' WrongVersion, and
-                                      freight.remote's Unavailable and Problem
+                                      QueueFull, SandboxUnavailable, and freight.remote's Unavailable and Problem
 """
 
 import threading
@@ -29,7 +28,6 @@ from .reads import Log
 from .remote import BRISK, Problem, Unavailable
 from .requests import Refused, check_sent, delivery_key
 from .settings import Settings
-from .versions import WrongVersion
 
 LOOK = 0.1  # seconds between two looks at a job a caller waits for
 PROBED = 60.0  # seconds the answer of the sandbox's probe stands: each one starts a program
@@ -76,7 +74,7 @@ class Service:
         def answers(ask) -> bool:
             try:
                 return ask() in (None, "confined")
-            except (Unavailable, Problem, WrongVersion, sandboxes.SandboxUnavailable):
+            except (Unavailable, Problem, sandboxes.SandboxUnavailable):
                 return False
         return {"sandbox": answers(self._probe), "depot": answers(self.depot.health), "dock": answers(self.dock.health)}
 

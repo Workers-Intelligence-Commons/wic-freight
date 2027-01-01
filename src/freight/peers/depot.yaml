@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: wic-depot
-  version: 0.2.0
+  version: 1.0.0
   license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
   description: |
     What other services ask of a depot: its snapshots, the texts they hold and the erasures carried out.
@@ -13,8 +13,9 @@ info:
 
     The depot compresses an answer with zstd when the request's `Accept-Encoding` allows it.
 
-    The version above is the service's. Below 1.0, a caller made for one version is served by any other whose first
-    two numbers are the same. `GET /v1/health` gives it.
+    The version above is this description's, and its first number is the one the routes start with. What is added under
+    `/v1/` leaves its callers working. `GET /v1/health` gives the service's own version, which no caller needs to
+    compare.
 
     What a request may ask is bounded. Where a deployment may set a limit, the name of its setting follows.
 
@@ -50,7 +51,7 @@ paths:
           description: The depot answers
           headers:
             Service-Version:
-              description: The version of the service that answers, `info.version` of its own description
+              description: The version of the service that answers, for a person to read
               required: true
               schema: {type: string, examples: [0.2.0]}
         default: {$ref: "#/components/responses/Problem"}

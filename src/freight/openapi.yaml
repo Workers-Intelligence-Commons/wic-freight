@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: wic-freight
-  version: 0.1.2
+  version: 1.0.0
   license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
   description: |
     The freight runs the code a request sends on a snapshot of a depot, in a sandbox with no network, and leaves what
@@ -14,8 +14,9 @@ info:
     The files of a delivery are fetched from the dock, by the `key` and the `sha256` its note gives. How the code
     talks to the freight while it runs is not part of this contract.
 
-    A caller compares `Service-Version`, which `GET /v1/health` answers, with the `version` of its own copy of this
-    description before it relies on the freight: below 1.0 the first two numbers are the same, from 1.0 on the first.
+    The version above is this description's, and its first number is the one the routes start with. What is added under
+    `/v1/` leaves its callers working. `GET /v1/health` gives the service's own version in `Service-Version`, which no
+    caller needs to compare.
 
     A request says where its body ends by one `Content-Length`; one that says it any other way is `invalid`. It
     arrives whole within a time and among a number of callers that the freight's administrator sets, 300 seconds and
@@ -43,7 +44,7 @@ paths:
           description: "The state of what it needs: a job runs only when all three are true"
           headers:
             Service-Version:
-              description: The version of the service, the one `info.version` gives here
+              description: The version of the service, for a person to read
               required: true
               schema: {type: string}
           content:
@@ -53,8 +54,8 @@ paths:
                 required: [sandbox, depot, dock]
                 properties:
                   sandbox: {type: boolean, description: Whether the sandbox runs a program and confines it}
-                  depot: {type: boolean, description: "Whether the depot answers, with a version this freight knows"}
-                  dock: {type: boolean, description: "Whether the dock answers, with a version this freight knows"}
+                  depot: {type: boolean, description: Whether the depot answers}
+                  dock: {type: boolean, description: Whether the dock answers}
         default: {$ref: "#/components/responses/Problem"}
   /v1/resolve:
     post:
@@ -238,11 +239,10 @@ components:
     Problem:
       description: |
         The request was not met. The status goes with the code: `invalid` 400, `unauthorized` 401, `not_found` 404,
-        `busy` and `ended` 409, `too_large` 413, `refused` 422, `queue_full` 429, `internal` 500, `incompatible` 502,
-        `unavailable` 503. `unavailable` is a depot, a dock or a sandbox that does not answer, or a freight that has no
-        room to answer now: the same request may be sent again later. `incompatible` is a depot or a dock whose version
-        this freight was not made for, which its administrator settles. `internal` is a fault of the freight or of its
-        settings, such as a token the dock refuses.
+        `busy` and `ended` 409, `too_large` 413, `refused` 422, `queue_full` 429, `internal` 500, `unavailable` 503.
+        `unavailable` is a depot, a dock or a sandbox that does not answer, or a freight that has no room to answer
+        now: the same request may be sent again later. `internal` is a fault of the freight or of its settings, such as
+        a token the dock refuses.
       content: {application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}}
   schemas:
     Problem:
@@ -253,7 +253,7 @@ components:
         code:
           type: string
           description: What a program tells failures apart by
-          enum: [invalid, unauthorized, not_found, busy, ended, too_large, refused, queue_full, internal, incompatible, unavailable]
+          enum: [invalid, unauthorized, not_found, busy, ended, too_large, refused, queue_full, internal, unavailable]
         detail: {type: string, description: What a person reads}
         job: {type: string, description: "With `busy`, the job that does this work already"}
     Sha256: {type: string, pattern: "^[0-9a-f]{64}$"}

@@ -55,7 +55,7 @@ class StandIn:
         self.description = Description(description)
         self.faults, self.asked, self.silent = [], [], None  # asked: (operationId, the parameters), as they came
         self.cut, self._holds, self.raw, self.endless = Counter(), {}, {}, []
-        self.version = self.description.document["info"]["version"]  # what it says of itself; None: nothing
+        self.version = "0.1.0"  # what it says of itself; None: nothing
         self.closed = False
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), type("Handler", (_Handler,), {"stand_in": self}))
         self.server.daemon_threads = True

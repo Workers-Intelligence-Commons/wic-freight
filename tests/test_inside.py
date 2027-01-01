@@ -8,12 +8,10 @@ import time
 
 import pytest
 
-from freight import deliveries, jobs, outbox, packages, remote, seccomp
+from freight import deliveries, jobs, outbox, packages, seccomp
 from freight.code import Refused
 from freight.disk import Disk
-from freight.dock import Dock
 from freight.outbox import Outbox, Unread
-from freight.versions import WrongVersion
 
 MIB = 1 << 20
 
@@ -101,26 +99,6 @@ def test_a_wheel_whose_list_of_files_is_too_long_is_refused_before_it_is_read(tm
         out.write(struct.pack("<4s4H2LH", b"PK\5\6", 0, 0, 1, 1, size, 0, 0))
     with pytest.raises(Refused, match="list of files"):
         packages._unpack(wheel, tmp_path / "out", packages._Room(1 << 40, Disk(tmp_path, 0)))
-
-
-def test_the_version_of_a_service_is_asked_again_as_time_passes_and_after_a_silence(stopped, monkeypatch):
-    dock = Dock(stopped.dock.url, stopped.dock.TOKEN)
-    dock.folders("a/")
-    dock.folders("a/")
-    assert stopped.dock.count("getHealth") == 1  # not at each call
-    monkeypatch.setattr(remote, "VERSION_STANDS", 0)
-    stopped.dock.version = "9.0.0"
-    with pytest.raises(WrongVersion):
-        dock.folders("a/")
-    monkeypatch.undo()
-    stopped.dock.version = "0.1.0"
-    dock.folders("a/")
-    stopped.dock.silent = "closed"  # it goes, and another comes in its place
-    with pytest.raises(remote.Unavailable):
-        dock.folders("a/")
-    stopped.dock.silent, stopped.dock.version = None, "9.0.0"
-    with pytest.raises(WrongVersion):
-        dock.folders("a/")
 
 
 def _verdict(code: bytes, number: int, machine: int, first: int = 0) -> int:

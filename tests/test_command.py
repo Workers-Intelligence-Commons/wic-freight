@@ -1,14 +1,8 @@
 """The freight command as a caller of the service uses it."""
 
 import json
-import subprocess
-import sys
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-
-from freight.versions import VERSION
 
 from running import LONGEST, TOKEN, Refusal
 
@@ -54,31 +48,6 @@ def test_a_caller_is_told_what_to_set_and_when_no_freight_answers(stopped):
     code, said = called(stopped, "jobs", FREIGHT=stopped.dock.url)
     stopped.dock.faults.clear()  # what asked was no freight
     assert code == 1 and "is no freight" in said
-
-
-@pytest.mark.parametrize("said", ["9.0.0", None])
-def test_the_command_relies_on_no_freight_of_another_version(said):
-    """What answers says that version with its health, and would answer anything asked after."""
-    class Other(BaseHTTPRequestHandler):
-        def do_GET(self):
-            asked.append(self.path)
-            self.send_response(200)
-            if said is not None:
-                self.send_header("Service-Version", said)
-            self.send_header("Content-Length", "2")
-            self.end_headers()
-            self.wfile.write(b"[]")
-
-        def log_message(self, *_):
-            pass
-    asked, server = [], HTTPServer(("127.0.0.1", 0), Other)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    ran = subprocess.run([sys.executable, "-m", "freight_app", "jobs"], capture_output=True, text=True, timeout=LONGEST,
-                         env={"PATH": "", "FREIGHT": f"http://127.0.0.1:{server.server_port}"})
-    server.shutdown()
-    server.server_close()
-    assert ran.returncode == 1 and (said or "no version") in ran.stderr and VERSION in ran.stderr
-    assert asked == ["/v1/health"]
 
 
 def test_the_sandbox_is_checked_on_the_machine_the_command_runs_on(stopped):

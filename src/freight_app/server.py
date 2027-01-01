@@ -24,6 +24,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import version
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from freight import disk
@@ -33,7 +34,6 @@ from freight.remote import Unavailable
 from freight.requests import Refused
 from freight.sandbox import SandboxUnavailable
 from freight.service import Invalid, NotFound, Service
-from freight.versions import HEADER, VERSION, WrongVersion
 
 from .tokens import Tokens
 
@@ -44,7 +44,7 @@ LEAVING = 5.0  # seconds a caller that still sends what was refused has to read 
 KEY = re.compile(r"[0-9a-f]{64}")
 HEAD = re.compile(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+:[^\x00\r\n]*\r?\n")  # one header, on one line
 STATUS = {"invalid": 400, "unauthorized": 401, "not_found": 404, "busy": 409, "ended": 409, "too_large": 413,
-          "refused": 422, "queue_full": 429, "internal": 500, "incompatible": 502, "unavailable": 503}
+          "refused": 422, "queue_full": 429, "internal": 500, "unavailable": 503}
 
 
 class Unauthorized(Exception):
@@ -56,7 +56,7 @@ class TooLarge(Exception):
 
 
 PROBLEMS = {Invalid: "invalid", NotFound: "not_found", NoJob: "not_found", Busy: "busy", Ended: "ended",
-            QueueFull: "queue_full", TooLarge: "too_large", Refused: "refused", WrongVersion: "incompatible",
+            QueueFull: "queue_full", TooLarge: "too_large", Refused: "refused",
             Unavailable: "unavailable", SandboxUnavailable: "unavailable", Unauthorized: "unauthorized"}
 
 
@@ -100,7 +100,8 @@ def _route(method: str, path: str, answer, **rest) -> Route:
 
 
 ROUTES = (
-    _route("GET", "/v1/health", lambda freight, asked: freight.health(), token=False, headers={HEADER: VERSION}),
+    _route("GET", "/v1/health", lambda freight, asked: freight.health(), token=False,
+           headers={"Service-Version": version("wic-freight")}),
     _route("POST", "/v1/resolve", lambda freight, asked: freight.resolve(asked.body), body=True),
     _route("GET", "/v1/jobs", lambda freight, asked: freight.jobs(asked.number("limit", 0, 1000, 100))),
     _route("POST", "/v1/jobs", lambda freight, asked: freight.create(asked.body), body=True, status=201),

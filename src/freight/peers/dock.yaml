@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: wic-dock
-  version: "0.1.0"
+  version: 1.0.0
   license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
   description: |
     The dock keeps what machines made: files, JSON records, results that can be made again, and the logs of runs. It
@@ -15,9 +15,9 @@ info:
     The dock compresses an answer with zstd when the request's `Accept-Encoding` allows it, except a range. It takes
     the body of a request as it is: one sent with a `Content-Encoding` is refused with `invalid`.
 
-    **Which version answers.** `GET /v1/health` gives the service's version in `Service-Version`. Below 1.0, two
-    versions agree when their first two numbers are equal. A caller compares it with the `info.version` of the
-    description it was made from before it relies on the service.
+    **Versions.** The version above is this description's, and its first number is the one the routes start with. What
+    is added under `/v1/` leaves its callers working. `GET /v1/health` gives the service's own version in
+    `Service-Version`, which no caller needs to compare.
 
     **Limits.** Each is far above what a caller that follows this description sends. Those marked * are settings of the
     service, given here as they are by default.
@@ -58,7 +58,7 @@ paths:
           description: The dock answers, and so does what it keeps its files on
           headers:
             Service-Version:
-              description: The version of the service, which its description has as `info.version`
+              description: The version of the service, for a person to read
               required: true
               schema: {type: string, pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$"}
         default: {$ref: "#/components/responses/Problem"}

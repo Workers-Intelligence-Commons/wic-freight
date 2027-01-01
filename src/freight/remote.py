@@ -14,14 +14,10 @@ no answer of the service, or its `internal`, are the service's state, waited
 for as silence is. An answer without what its description promises is taken
 for one cut short.
 
-The first call, and one after VERSION_STANDS seconds or after an answer that
-did not come, asks the service its version before (freight.versions):
-WrongVersion for one this freight was not written for.
-
     Remote(name, client, health, patience)
         call(request, read, again)   what read makes of the answer to a request
         json(request, made)          the JSON of the answer, or what made takes of it
-        health()                     nothing once the service answers with a version that suits
+        health()                     nothing once the service answers
         close()                      end the waits: a call that would be made again raises Unavailable
     Spooled(disk, most)              bytes gathered in memory, past most in a file, in the room of the disk
     pieces(content)                  the bytes of a content, piece after piece
@@ -36,7 +32,6 @@ from collections.abc import Callable, Iterator
 
 import httpx2
 
-from . import versions
 from .disk import Disk
 from .lines import WARNING, say
 
@@ -44,7 +39,6 @@ FIRST, LONGEST = 0.1, 10.0  # seconds before the second try, and at most between
 SILENT = (502, 503, 504)  # what a proxy answers for a service that does not
 FAULTS = ("invalid", "not_found", "refused", "digest_mismatch", "corrupt")  # refusals that name what was asked
 ASKED = (400, 404, 409, 413, 415, 416, 422, 431)  # and the statuses of those, whatever their code
-VERSION_STANDS = 60.0  # seconds a service's version is not asked again: it changes only when the service restarts
 PIECE = 1 << 20  # bytes read or sent at once
 IN_MEMORY = 32 << 20  # bytes of one answer kept in memory: a longer one goes to a file
 # connecting is quick or fails; an answer may wait on a snapshot listed for the first time, or on a file of many
@@ -123,17 +117,14 @@ class Remote:
         self.name, self.patience = name, patience
         self._http, self._health = client.get_httpx_client(), health
         self._closed = threading.Event()
-        self._known: float | None = None  # when the service last said a version that suits
 
     def call(self, request: Callable[[], dict], read: Callable[[httpx2.Response], object], again: tuple = ()):
         """What read makes of the answer, open and not read yet, to the request (the arguments the generated client
         gives its HTTP client, made anew for each try). again: codes of refusals that ask for the same call again.
-        Unavailable, WrongVersion, or Problem for a refusal."""
+        Unavailable, or Problem for a refusal."""
         since, wait = None, FIRST
         while True:
             try:
-                if self._known is None or time.monotonic() - self._known > VERSION_STANDS:
-                    self._ask_version()
                 found = self._once(request, read)
                 if since is not None:
                     say(f"the {self.name} answers again")
@@ -144,7 +135,6 @@ class Remote:
                 if not self._waited_for(error) and error.code not in again:
                     raise
                 why = str(error)
-            self._known = None
             now = time.monotonic()
             if since is None:
                 since = now
@@ -166,15 +156,10 @@ class Remote:
                 raise self._problem(answer)
             return read(answer)
 
-    def _ask_version(self):
-        said = self._once(self._health, lambda answer: answer.headers.get(versions.HEADER))
-        versions.check(self.name, said)
-        self._known = time.monotonic()
-
     def health(self):
         """Asked once, whatever the patience."""
         try:
-            self._ask_version()
+            self._once(self._health, lambda answer: None)
         except (httpx2.TransportError, httpx2.DecodingError) as error:
             raise Unavailable(f"the {self.name} does not answer: {type(error).__name__}: {error}") from None
         except Problem as error:

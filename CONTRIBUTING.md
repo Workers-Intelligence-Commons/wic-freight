@@ -20,5 +20,9 @@ uv run scripts/clients.py --check        # the clients of the depot and the dock
 docker/test.sh                           # the tests of the sandbox, in a container run as the service's is
 ```
 
-CI runs them all on every push and pull request. The tests need
+CI runs them all on every push and pull request, and compares `openapi.yaml`
+with the one of the last tag: it fails when `/v1/` lost something its callers
+may use. Put such a change under `/v2/`, and raise the second number of
+`info.version` when you add to `/v1/`. The service's own version is in
+`pyproject.toml`. The tests need
 bubblewrap, and skip nothing on a Linux machine with systemd.

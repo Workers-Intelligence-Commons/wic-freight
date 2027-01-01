@@ -46,7 +46,6 @@ from .remote import BRISK, Problem, Unavailable
 from .requests import Refused
 from .sandbox import SandboxUnavailable
 from .settings import Settings
-from .versions import WrongVersion
 
 POLL = 0.2  # seconds between two looks at the queue and at a running job
 BRIEF = 10.0  # seconds a job that came no further than the last time waits for a service, when it waits longer else
@@ -149,7 +148,7 @@ class Runner:
         try:
             self.depot.health()
             self.dock.health()
-        except (Unavailable, Problem, WrongVersion) as error:
+        except (Unavailable, Problem) as error:
             if str(error) != self._silence:
                 self._silence = str(error)
                 say(f"no job runs: {error}", ERROR)
@@ -164,7 +163,7 @@ class Runner:
             shutil.rmtree(self.queue.work_folder(key), ignore_errors=True)
             try:
                 deliveries.drop(self.dock, key, job)
-            except (Unavailable, WrongVersion):
+            except Unavailable:
                 return False
             except Problem as error:
                 say(f"the files of the job {job} stay on the dock under {deliveries.run_folder(key, job)}/: {error}",
@@ -222,7 +221,7 @@ def _run_job(settings: Settings, job: str):
             shutil.rmtree(work, ignore_errors=True)
     except Cancelled:
         pass  # the queue says so already, and the runner removes what the job left
-    except (Unavailable, WrongVersion) as error:
+    except Unavailable as error:
         give_up(error)
     except Refused as error:
         queue.end(job, "refused", problem=f"{type(error).__name__}: {error}")
