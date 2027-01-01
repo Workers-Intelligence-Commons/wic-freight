@@ -33,7 +33,7 @@ def test_which_versions_suit(monkeypatch, known, said, suits):
     assert "depot" in told and known in told and (said or "no version") in told
 
 
-@pytest.mark.parametrize("said", ["0.2.0", *long(None)])
+@pytest.mark.parametrize("said", ["0.99.0", *long(None)])
 @pytest.mark.parametrize("service", ["depot", "dock"])
 def test_a_service_of_another_version_is_not_relied_on_and_a_job_waits_for_the_right_one(stopped, service, said):
     freight = stopped.start(FREIGHT_RETRY_SECONDS="0.2")
@@ -52,7 +52,7 @@ def test_a_service_of_another_version_is_not_relied_on_and_a_job_waits_for_the_r
     with pytest.raises(Refusal) as refused:
         freight.ask("POST", "/v1/jobs", freight.request(read=1))
     assert (refused.value.code, refused.value.said["status"]) == ("incompatible", 502)
-    assert service in refused.value.detail and "0.1.0" in refused.value.detail
+    assert service in refused.value.detail and right in refused.value.detail
     assert {one for one, _ in getattr(freight, service).asked} == {"getHealth"}  # nothing else was asked of it
     freight.wait_said(f"no job runs: the {service}")
     getattr(freight, service).version = right

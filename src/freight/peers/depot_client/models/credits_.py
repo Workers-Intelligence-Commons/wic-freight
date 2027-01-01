@@ -18,7 +18,7 @@ class Credits:
         authors (list[str] | None):
         address (None | str):
         licenses (list[str]):
-        tags (list[str]): The text's tags now
+        tags (list[str]): The text's tags at the requested revision
         notice (None | str): The id of its notice
         scores (Any): The scores it was given, each with the content version it was made from
     """

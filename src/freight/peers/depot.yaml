@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: wic-depot
-  version: 0.1.0
+  version: 0.2.0
   license: {name: AGPL-3.0-or-later, identifier: AGPL-3.0-or-later}
   description: |
     What other services ask of a depot: its snapshots, the texts they hold and the erasures carried out.
@@ -18,19 +18,13 @@ info:
 
     What a request may ask is bounded. Where a deployment may set a limit, the name of its setting follows.
 
-    - An answer begins within 90 seconds (`DEPOT_REQUEST_SECONDS`), else it is a problem `timeout`. Once begun, it
-      goes on as long as its caller reads 64 KiB of content a second on average, whatever its length.
-    - A body holds at most 16 MiB (`DEPOT_REQUEST_BYTES`) and 1,000,000 JSON values, else it is a problem
-      `too_large`. It is sent as `application/json` with its `Content-Length`, whole within 60 seconds and one more
-      for each 16 KiB, else the connection is closed.
-    - The memory of the processes that answer is bounded (`DEPOT_WORKER_BYTES`, `DEPOT_LISTING_BYTES`): a request
-      past it is a problem `too_large`.
-    - Past 256 requests at once, or 512 connections (`DEPOT_CONNECTIONS`), one more is a problem `unavailable`.
-    - A connection is closed after 75 seconds without a whole request.
-
-    The work of a request stops when its caller closes the connection, or its side of it. Making a snapshot's listing
-    for the first time may take longer than a request: it goes on for 60 seconds after its last caller, who asks again
-    after a `timeout`.
+    - An answer begins within 90 seconds (`DEPOT_REQUEST_SECONDS`), else it is a problem `timeout`. PostgreSQL
+      statements run with the same `statement_timeout`.
+    - A body holds at most 16 MiB (`DEPOT_REQUEST_BYTES`) and 1,000,000 JSON values (`DEPOT_MAX_JSON_VALUES`),
+      else it is a problem `too_large`. Requests with bodies are streamed against `DEPOT_REQUEST_BYTES` even when
+      `Content-Length` is omitted and must be `application/json`.
+    - Past 256 concurrent requests (`DEPOT_CONNECTIONS`), one more is a problem `unavailable`.
+    - Responses are returned whole and compressed with zstd when the request's `Accept-Encoding` allows it.
 
     The depot answers to `localhost`, the loopback addresses, its public address (`DEPOT_URL`) and the names its
     maintainer lists (`DEPOT_HOSTS`): a request whose `Host` is another name is a problem `misdirected`.
@@ -44,6 +38,7 @@ tags:
   - {name: snapshots, description: Snapshots and what they hold}
   - {name: texts, description: The content and the credits of texts}
   - {name: erasures, description: Erasures carried out}
+  - {name: follow, description: What another depot reads to follow this one}
 paths:
   /v1/health:
     get:
@@ -57,7 +52,7 @@ paths:
             Service-Version:
               description: The version of the service that answers, `info.version` of its own description
               required: true
-              schema: {type: string, examples: [0.1.0]}
+              schema: {type: string, examples: [0.2.0]}
         default: {$ref: "#/components/responses/Problem"}
   /v1/about:
     get:
@@ -215,8 +210,8 @@ paths:
       operationId: getContent
       summary: The content of one text
       description: |
-        A plain text's characters, or an item's JSON. The depot sends it as it reads it, so a text of any length
-        never sits whole in memory. `piece` and the span `start`, `end` cannot be given together.
+        A plain text's characters, or an item's JSON, returned as a complete UTF-8 response (compressed with
+        zstd when accepted). `piece` and the span `start`, `end` cannot be given together.
       parameters:
         - name: piece
           in: query
@@ -387,6 +382,106 @@ paths:
                   mark: {type: integer, minimum: 0}
                   erasures: {type: array, items: {$ref: "#/components/schemas/Erasure"}}
         default: {$ref: "#/components/responses/Problem"}
+  /v1/follow/head:
+    get:
+      tags: [follow]
+      operationId: getFollowHead
+      summary: Read-only head of the commit-ordered follow stream
+      description: Returns the depot name, follow format version, highest sealed commit_seq, and latest change id without mutating state.
+      responses:
+        "200":
+          description: Follow stream head
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, format, commit_seq, latest_change_id]
+                properties:
+                  name: {type: string}
+                  format: {type: integer}
+                  commit_seq: {type: integer, minimum: 0}
+                  latest_change_id: {type: integer, minimum: 0}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/follow/changes:
+    post:
+      tags: [follow]
+      operationId: readFollowChanges
+      summary: Read sealed changes strictly after since_seq in commit_seq order
+      description: Returns post-erasure state only. Never includes account_links, sessions, or OTP challenges.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                since_seq: {type: integer, minimum: 0, default: 0}
+                limit: {type: integer, minimum: 1, maximum: 1000, default: 200}
+      responses:
+        "200":
+          description: Sealed change batch
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events, next_seq, has_more]
+                properties:
+                  events: {type: array, items: {type: object, additionalProperties: true}}
+                  next_seq: {type: integer, minimum: 0}
+                  has_more: {type: boolean}
+                  licenses: {type: array, items: {type: object, additionalProperties: true}}
+                  kinds: {type: array, items: {type: object, additionalProperties: true}}
+                  accounts: {type: array, items: {type: object, additionalProperties: true}}
+                  notices: {type: array, items: {type: object, additionalProperties: true}}
+                  decisions: {type: array, items: {type: object, additionalProperties: true}}
+                  texts: {type: array, items: {type: object, additionalProperties: true}}
+                  content_versions: {type: array, items: {type: object, additionalProperties: true}}
+                  erasures: {type: array, items: {type: object, additionalProperties: true}}
+                  snapshots: {type: array, items: {type: object, additionalProperties: true}}
+        default: {$ref: "#/components/responses/Problem"}
+  /v1/follow/parts:
+    post:
+      tags: [follow]
+      operationId: readFollowParts
+      summary: Fetch raw content parts by (text_id, sha256_hex)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [keys]
+              additionalProperties: false
+              properties:
+                keys:
+                  type: array
+                  maxItems: 4096
+                  items:
+                    type: array
+                    minItems: 2
+                    maxItems: 2
+                    items: {type: string}
+      responses:
+        "200":
+          description: Requested content parts (base64 data or missing flag)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [parts]
+                properties:
+                  parts:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, hash]
+                      properties:
+                        id: {type: string}
+                        hash: {type: string}
+                        data_b64: {type: string}
+                        missing: {type: boolean}
+        default: {$ref: "#/components/responses/Problem"}
 components:
   parameters:
     Snapshot:
@@ -544,7 +639,7 @@ components:
         authors: {type: [array, "null"], items: {type: string}}
         address: {type: [string, "null"]}
         licenses: {type: array, items: {type: string}}
-        tags: {type: array, items: {type: string}, description: The text's tags now}
+        tags: {type: array, items: {type: string}, description: The text's tags at the requested revision}
         notice: {type: [string, "null"], description: The id of its notice}
         scores: {description: "The scores it was given, each with the content version it was made from"}
     License:

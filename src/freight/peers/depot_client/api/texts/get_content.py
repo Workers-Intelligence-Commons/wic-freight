@@ -76,9 +76,8 @@ def sync_detailed(
 ) -> Response[File | Problem]:
     """The content of one text
 
-     A plain text's characters, or an item's JSON. The depot sends it as it reads it, so a text of any
-    length
-    never sits whole in memory. `piece` and the span `start`, `end` cannot be given together.
+     A plain text's characters, or an item's JSON, returned as a complete UTF-8 response (compressed with
+    zstd when accepted). `piece` and the span `start`, `end` cannot be given together.
 
     Args:
         text (str): The name of the depot that numbers the text, a hyphen and its number
@@ -121,9 +120,8 @@ def sync(
 ) -> File | Problem | None:
     """The content of one text
 
-     A plain text's characters, or an item's JSON. The depot sends it as it reads it, so a text of any
-    length
-    never sits whole in memory. `piece` and the span `start`, `end` cannot be given together.
+     A plain text's characters, or an item's JSON, returned as a complete UTF-8 response (compressed with
+    zstd when accepted). `piece` and the span `start`, `end` cannot be given together.
 
     Args:
         text (str): The name of the depot that numbers the text, a hyphen and its number
@@ -161,9 +159,8 @@ async def asyncio_detailed(
 ) -> Response[File | Problem]:
     """The content of one text
 
-     A plain text's characters, or an item's JSON. The depot sends it as it reads it, so a text of any
-    length
-    never sits whole in memory. `piece` and the span `start`, `end` cannot be given together.
+     A plain text's characters, or an item's JSON, returned as a complete UTF-8 response (compressed with
+    zstd when accepted). `piece` and the span `start`, `end` cannot be given together.
 
     Args:
         text (str): The name of the depot that numbers the text, a hyphen and its number
@@ -204,9 +201,8 @@ async def asyncio(
 ) -> File | Problem | None:
     """The content of one text
 
-     A plain text's characters, or an item's JSON. The depot sends it as it reads it, so a text of any
-    length
-    never sits whole in memory. `piece` and the span `start`, `end` cannot be given together.
+     A plain text's characters, or an item's JSON, returned as a complete UTF-8 response (compressed with
+    zstd when accepted). `piece` and the span `start`, `end` cannot be given together.
 
     Args:
         text (str): The name of the depot that numbers the text, a hyphen and its number
